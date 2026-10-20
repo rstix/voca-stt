@@ -28,17 +28,13 @@ Full details are in [server.md](server.md). In a terminal:
 ```sh
 brew install uv                  # once
 cd services/api
-cp .env.example .env
-uv run voca-api token roman      # copy the token; put the roman:… line in .env as VOCA_TOKENS
-```
-
-For the first run, set `VOCA_PROVIDER=fake` in `.env`. Voca then pastes a fixed test sentence,
-which tells app problems apart from Deepgram problems. After that, set `VOCA_PROVIDER=deepgram`
-and `DEEPGRAM_API_KEY=…`, and restart.
-
-```sh
+uv run voca-api setup roman      # press Enter at the key prompt for test mode; copy the token
 uv run voca-api                  # leave it running
 ```
+
+Start in test mode: Voca then pastes a fixed test sentence, which tells app problems apart from
+Deepgram problems. After that, set `VOCA_PROVIDER=deepgram` and `DEEPGRAM_API_KEY=…` in `.env`,
+and restart the server (Ctrl+C, then `uv run voca-api`).
 
 ## 3. First launch
 

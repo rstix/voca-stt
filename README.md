@@ -42,8 +42,8 @@ Prerequisites and details are in [docs/development.md](docs/development.md).
 
 ```sh
 # The server (details: docs/server.md)
-cd services/api && cp .env.example .env
-uv run voca-api token roman      # then put your Deepgram key and the printed line in .env
+cd services/api
+uv run voca-api setup roman      # asks for your Deepgram key (or Enter for test mode), prints your token
 uv run voca-api
 
 # The app

@@ -1,12 +1,17 @@
 """`voca-api` command line.
 
 uv run voca-api              start the server (host/port from VOCA_HOST / VOCA_PORT)
+uv run voca-api setup NAME   first run: create .env with an access token for NAME
 uv run voca-api token NAME   create an access token for NAME
 """
 
 import argparse
+import getpass
 import logging
+import os
+import re
 import sys
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -17,14 +22,63 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="voca-api", description="Voca transcription server")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("serve", help="start the server (default)")
+    setup = commands.add_parser("setup", help="first run: create .env with a token for you")
+    setup.add_argument("name", help="your name, e.g. roman")
     token = commands.add_parser("token", help="create an access token for a person")
     token.add_argument("name", help="who the token is for, e.g. roman")
     args = parser.parse_args()
 
-    if args.command == "token":
-        _print_token(args.name)
+    if args.command == "setup":
+        _setup(_checked_name(args.name))
+    elif args.command == "token":
+        _print_token(_checked_name(args.name))
     else:
         _serve()
+
+
+def _checked_name(name: str) -> str:
+    # Names end up in "name:hash" entries, so they can't contain separators.
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+        sys.exit("Use only letters, digits, '.', '_' or '-' in the name, e.g. roman.")
+    return name
+
+
+def _setup(name: str) -> None:
+    """Creates .env for running the server on this computer, with one access token. The
+    Deepgram key is asked for at a hidden prompt, so it never ends up in the shell history."""
+    env_file = Path(".env")
+    if env_file.exists():
+        sys.exit(
+            f"{env_file} already exists, so nothing was changed. Edit it by hand (see "
+            ".env.example), or delete it and run setup again."
+        )
+    key = getpass.getpass(
+        "Deepgram API key (input is hidden; press Enter to start in test mode without one): "
+    ).strip()
+    token = new_token()
+    lines = [
+        "# Created by `voca-api setup`. All settings are explained in .env.example.",
+        "# Never commit this file.",
+        f"VOCA_PROVIDER={'deepgram' if key else 'fake'}",
+        f"DEEPGRAM_API_KEY={key}",
+        f"VOCA_TOKENS={name}:{hash_token(token)}",
+    ]
+    # Owner-only from the start: the file holds the Deepgram key.
+    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write("\n".join(lines) + "\n")
+
+    print(f"\nCreated {env_file}", "with your Deepgram key." if key else "in test mode.")
+    print(
+        "\nYour access token (paste it into Voca Settings → Transcription; it isn't shown again):"
+    )
+    print(f"\n    {token}\n")
+    if not key:
+        print(
+            "Test mode answers every dictation with a fixed sentence. For real transcription, "
+            "set DEEPGRAM_API_KEY=… and VOCA_PROVIDER=deepgram in .env, and restart the server.\n"
+        )
+    print("Start the server with:  uv run voca-api")
 
 
 def _print_token(name: str) -> None:

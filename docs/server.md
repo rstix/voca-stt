@@ -11,16 +11,17 @@ itself.
 
 ```sh
 cd services/api
-cp .env.example .env
-uv run voca-api token roman      # prints a token for you, and a line for .env
+uv run voca-api setup roman
 ```
 
-Edit `.env`:
+`setup` asks for your Deepgram key from <https://console.deepgram.com> (typing is hidden, so the
+key doesn't end up in your shell history). Press Enter without a key to start in **test mode**,
+which answers every dictation with a fixed sentence in the chosen language. It then writes `.env`
+(readable only by you) and prints your access token. It never overwrites an existing `.env`.
 
-- `DEEPGRAM_API_KEY=`: your key from <https://console.deepgram.com>. To try everything without
-  a key first, set `VOCA_PROVIDER=fake`. It answers with a fixed sentence in the chosen language.
-- `VOCA_TOKENS=`: the `roman:…` line printed above. For several people, separate the entries
-  with commas.
+To set things up by hand instead: `cp .env.example .env`, run `uv run voca-api token roman`, and
+put your key and the printed `roman:…` line in `.env`. For several people, separate the
+`VOCA_TOKENS` entries with commas.
 
 Start it:
 

@@ -1,3 +1,4 @@
+import stat
 import sys
 
 import pytest
@@ -54,3 +55,46 @@ def test_token_command_prints_a_token_and_its_entry(monkeypatch, capsys):
     output = capsys.readouterr().out
     token = next(word for word in output.split() if word.startswith(TOKEN_PREFIX))
     assert f"anna:{hash_token(token)}" in output
+
+
+def run_setup(monkeypatch, tmp_path, key: str, name: str = "roman") -> str:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["voca-api", "setup", name])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: key)
+    cli.main()
+    return (tmp_path / ".env").read_text()
+
+
+def test_setup_creates_a_working_env_file_in_test_mode(monkeypatch, tmp_path, capsys):
+    env = run_setup(monkeypatch, tmp_path, key="")
+    output = capsys.readouterr().out
+    token = next(word for word in output.split() if word.startswith(TOKEN_PREFIX))
+    assert "VOCA_PROVIDER=fake" in env
+    assert f"VOCA_TOKENS=roman:{hash_token(token)}" in env
+    # The server starts with this file, and the token belongs to roman.
+    settings = Settings(_env_file=tmp_path / ".env")
+    assert TokenRegistry(settings.token_hashes()).user_for(token) == "roman"
+    assert stat.S_IMODE((tmp_path / ".env").stat().st_mode) == 0o600
+
+
+def test_setup_stores_the_deepgram_key_without_printing_it(monkeypatch, tmp_path, capsys):
+    env = run_setup(monkeypatch, tmp_path, key="  dg-secret-key \n")
+    assert "VOCA_PROVIDER=deepgram" in env
+    assert "DEEPGRAM_API_KEY=dg-secret-key\n" in env
+    assert "dg-secret" not in capsys.readouterr().out
+    settings = Settings(_env_file=tmp_path / ".env")
+    assert settings.deepgram_api_key.get_secret_value() == "dg-secret-key"
+
+
+def test_setup_never_overwrites_an_existing_env_file(monkeypatch, tmp_path):
+    (tmp_path / ".env").write_text("DEEPGRAM_API_KEY=keep-me\n")
+    with pytest.raises(SystemExit, match="already exists"):
+        run_setup(monkeypatch, tmp_path, key="")
+    assert (tmp_path / ".env").read_text() == "DEEPGRAM_API_KEY=keep-me\n"
+
+
+def test_names_cannot_break_the_token_list(monkeypatch, tmp_path):
+    for name in ("ro:man", "anna,eve", "two words"):
+        with pytest.raises(SystemExit, match="letters, digits"):
+            run_setup(monkeypatch, tmp_path, key="", name=name)
+    assert not (tmp_path / ".env").exists()

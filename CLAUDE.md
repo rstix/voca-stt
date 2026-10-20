@@ -79,7 +79,8 @@ Server, from `services/api` (tests use a fake Deepgram; no key or network needed
 
 ```sh
 uv run pytest && uv run ruff check . && uv run ruff format --check .
-uv run voca-api token <name>     # create an access token
+uv run voca-api setup <name>     # first run: create .env with a token (asks for the Deepgram key)
+uv run voca-api token <name>     # create another access token
 VOCA_PROVIDER=fake VOCA_TOKENS=<name:hash> uv run voca-api   # run without a Deepgram key
 ```
 
