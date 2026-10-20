@@ -23,9 +23,18 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     }
 }
 
+/// Like [`write_json`], but the file is readable only by the current user (for secrets).
+pub fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    write(path, value, true)
+}
+
 /// Writes `value` as JSON. The data goes to a temporary file first and is then renamed into
 /// place, so a crash mid-write never leaves a half-written file behind.
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    write(path, value, false)
+}
+
+fn write<T: Serialize>(path: &Path, value: &T, private: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)
             .map_err(|err| format!("Could not create {}: {err}", dir.display()))?;
@@ -33,6 +42,14 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, bytes).map_err(|err| format!("Could not write {}: {err}", tmp.display()))?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+            .map_err(|err| format!("Could not protect {}: {err}", tmp.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     fs::rename(&tmp, path).map_err(|err| format!("Could not save {}: {err}", path.display()))
 }
 
@@ -53,6 +70,16 @@ mod tests {
         let value = BTreeMap::from([("a".to_string(), 1), ("b".to_string(), 2)]);
         write_json(&path, &value).unwrap();
         assert_eq!(read_json::<BTreeMap<String, i32>>(&path), Some(value));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_are_readable_only_by_the_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_path("private.json");
+        write_private_json(&path, &"secret").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

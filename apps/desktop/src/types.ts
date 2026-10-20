@@ -15,6 +15,15 @@ export interface Settings {
   autoPaste: boolean;
   restoreClipboard: boolean;
   keepHistory: boolean;
+  /** The Voca server, e.g. "http://127.0.0.1:8787". */
+  serverUrl: string;
+}
+
+/** Who an access token belongs to, from the server's /v1/me. */
+export interface Account {
+  user: string;
+  minutesUsedToday: number;
+  dailyLimitMinutes: number;
 }
 
 export type Outcome =
@@ -48,6 +57,7 @@ export interface Snapshot {
   status: Status;
   permissions: Permissions;
   history: HistoryEntry[];
+  hasAccessToken: boolean;
   shortcutError: string | null;
   platform: string;
   version: string;

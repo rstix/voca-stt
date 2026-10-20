@@ -12,6 +12,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     settings::{Language, Settings, SettingsPatch},
     shortcut::{self, ActiveShortcut},
     state::StateView,
-    storage, tray,
+    storage, transcribe, tray,
 };
 
 /// Events sent to the web UI.
@@ -37,6 +38,14 @@ pub mod events {
 pub struct Paths {
     pub settings: PathBuf,
     pub history: PathBuf,
+    /// The access token for the Voca server (owner-only file, never sent to the UI).
+    pub credentials: PathBuf,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Credentials {
+    pub access_token: Option<String>,
 }
 
 pub struct AppState {
@@ -45,6 +54,7 @@ pub struct AppState {
     settings_update: Mutex<()>,
     pub history: Mutex<History>,
     pub status: Mutex<StateView>,
+    access_token: Mutex<Option<String>>,
     pub shortcut: ActiveShortcut,
     /// Why the configured shortcut couldn't be registered, if it couldn't.
     pub shortcut_error: Mutex<Option<String>>,
@@ -53,8 +63,15 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(settings: Settings, history: History, controller: Controller, paths: Paths) -> Self {
+    pub fn new(
+        settings: Settings,
+        history: History,
+        access_token: Option<String>,
+        controller: Controller,
+        paths: Paths,
+    ) -> Self {
         AppState {
+            access_token: Mutex::new(access_token),
             settings: Mutex::new(settings),
             settings_update: Mutex::new(()),
             history: Mutex::new(history),
@@ -106,6 +123,43 @@ pub fn set_language(app: &AppHandle, language: Language) -> Result<(), String> {
 
 pub fn language(app: &AppHandle) -> Language {
     app.state::<AppState>().settings.lock().unwrap().language
+}
+
+/// Where to send recordings: the configured server and the stored access token.
+pub fn server(app: &AppHandle) -> transcribe::Server {
+    let state = app.state::<AppState>();
+    let url = state.settings.lock().unwrap().server_url.clone();
+    let token = state.access_token.lock().unwrap().clone();
+    transcribe::Server { url, token }
+}
+
+pub fn has_access_token(app: &AppHandle) -> bool {
+    app.state::<AppState>()
+        .access_token
+        .lock()
+        .unwrap()
+        .is_some()
+}
+
+/// Saves (or, if empty, removes) the access token. Returns whether one is now set.
+pub fn set_access_token(app: &AppHandle, token: &str) -> Result<bool, String> {
+    let token = token.trim();
+    if token.chars().any(char::is_whitespace) || token.len() > 200 {
+        return Err("That doesn't look like an access token. Paste it again.".to_string());
+    }
+    let token = (!token.is_empty()).then(|| token.to_string());
+    let state = app.state::<AppState>();
+    let credentials = Credentials {
+        access_token: token.clone(),
+    };
+    storage::write_private_json(&state.paths.credentials, &credentials)?;
+    let has_token = token.is_some();
+    *state.access_token.lock().unwrap() = token;
+    log::info!(
+        "Access token {}",
+        if has_token { "saved" } else { "removed" }
+    );
+    Ok(has_token)
 }
 
 pub fn insert_options(app: &AppHandle) -> InsertOptions {

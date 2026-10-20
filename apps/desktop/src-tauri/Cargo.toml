@@ -20,6 +20,8 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cpal = "0.18"
+# Uploads to the Voca server. Native TLS = macOS's own Security framework (no bundled crypto).
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
