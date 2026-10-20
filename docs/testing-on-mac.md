@@ -1,14 +1,12 @@
-# Testing on a Mac (Milestone 1)
+# Testing on a Mac
 
-Milestone 1 pastes a placeholder instead of real text, e.g.
-`[Voca test · EN · 3.2 s · peak -18 dBFS]`. The duration and loudness show that the shortcut, the
-microphone and the paste all worked.
+Since Milestone 2, dictations go through the Voca server, so start it first (section 2).
+Sections 3–5 check the app itself; section 6 checks transcription.
 
-**First run (20 Oct 2026, CI build):** sections 2 and 3 passed for the shortcut, microphone,
-pasting in Slack, VS Code and Chrome, clipboard restore and the indicator. Still to
-check: full-screen apps, other Spaces, multiple displays, the language switch, Bluetooth
-microphones, and everything in section 4. The log line "Microphone delivered audio N ms after
-the shortcut" shows how much of the start of a recording is lost.
+**Milestone 1 run (20 Oct 2026, CI build):** the shortcut, microphone, pasting in Slack,
+VS Code and Chrome, clipboard restore and the indicator worked. Never checked yet: full-screen
+apps, other Spaces, multiple displays, the language switch, Bluetooth microphones and section 5.
+Nothing from Milestone 2 (sections 2 and 6) has been run on a Mac yet.
 
 ## 1. Get the app
 
@@ -23,16 +21,37 @@ Either:
 If you used Voca builds before, reset permissions first (each unsigned build has a new identity):
 `tccutil reset Accessibility com.vocastt.desktop; tccutil reset Microphone com.vocastt.desktop`
 
-## 2. First launch
+## 2. Start the server
+
+Full details are in [server.md](server.md). In a terminal:
+
+```sh
+brew install uv                  # once
+cd services/api
+cp .env.example .env
+uv run voca-api token roman      # copy the token; put the roman:… line in .env as VOCA_TOKENS
+```
+
+For the first run, set `VOCA_PROVIDER=fake` in `.env`. Voca then pastes a fixed test sentence,
+which tells app problems apart from Deepgram problems. After that, set `VOCA_PROVIDER=deepgram`
+and `DEEPGRAM_API_KEY=…`, and restart.
+
+```sh
+uv run voca-api                  # leave it running
+```
+
+## 3. First launch
 
 | Check | Expected |
 | ----- | -------- |
-| Launch Voca | A waveform icon appears in the menu bar. No Dock icon. The Settings window opens because permissions are missing. |
+| Launch Voca | A waveform icon appears in the menu bar. No Dock icon. The Settings window opens because permissions or the token are missing. |
 | Settings → Microphone → "Allow…" | The macOS prompt mentions Voca listening only while you hold the shortcut. After allowing, the row shows "Allowed". |
 | Settings → Accessibility → "Allow…" | macOS offers to open System Settings, and Voca is listed under Accessibility. Turn it on. Within ~2 s the row shows "Allowed" without restarting. |
+| Settings → Transcription: paste the token, **Save** | The field clears and the description says the token is saved. |
+| **Test connection** | "Connected as roman · 0 of 60 minutes used today". |
 | Close the Settings window | Voca keeps running in the menu bar. |
 
-## 3. The dictation loop
+## 4. The dictation loop
 
 Use **⌃⌥Space** (hold Control + Option, then Space). Test in each of: **TextEdit, Notes, Slack,
 VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Terminal**.
@@ -40,21 +59,21 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Step | Expected |
 | ---- | -------- |
 | Click into a text field. Hold ⌃⌥Space and say a sentence for ~3 s | A dark pill appears near the bottom of the screen: red dot, moving level bars, timer, `EN`. The macOS orange microphone dot appears in the menu bar. The text field keeps its cursor (focus doesn't move). |
-| Release | The pill shows "Transcribing…", then "Pasting…", then "✓ Pasted". The placeholder appears at the cursor with about the right duration and a peak level around -10 to -30 dBFS. |
-| Check the clipboard (⌘V somewhere else) | Whatever you had copied **before** dictating (text, an image, a file) is back. The placeholder is not on the clipboard. |
-| Clipboard manager (if you use Raycast, Maccy, Paste, Alfred...) | The placeholder does **not** appear in its history. |
+| Release | The pill shows "Transcribing…", then "Pasting…", then "✓ Pasted". The text appears at the cursor. |
+| Check the clipboard (⌘V somewhere else) | Whatever you had copied **before** dictating (text, an image, a file) is back. |
+| Clipboard manager (if you use Raycast, Maccy, Paste, Alfred...) | The dictated text does **not** appear in its history. |
 | Tap ⌃⌥Space quickly (< 0.3 s) | Nothing is pasted; the pill disappears. |
 | Hold the shortcut while switching apps with the mouse, then release | The text goes to whichever app is focused when you release. |
-| Menu bar → Language → Čeština, dictate again | The pill shows `CS` and the placeholder says `CS`. |
-| Menu bar → Copy Recent Dictation | Recent placeholders are listed. Clicking one copies it. |
+| Menu bar → Language → Čeština, dictate again | The pill shows `CS`. |
+| Menu bar → Copy Recent Dictation | Recent dictations are listed. Clicking one copies it. |
 | Dictate in full-screen apps and on another Space (desktop) | The pill appears on that screen and doesn't steal focus. |
 | Multiple displays | The pill appears on the display with the mouse pointer. |
 
-## 4. Failure paths
+## 5. App failure paths
 
 | Step | Expected |
 | ---- | -------- |
-| System Settings → Accessibility → turn Voca off, dictate | Pill: "Copied · allow Accessibility to auto-paste". ⌘V pastes the placeholder manually. |
+| System Settings → Accessibility → turn Voca off, dictate | Pill: "Copied · allow Accessibility to auto-paste". ⌘V pastes the text manually. |
 | Settings → turn "Paste automatically" off, dictate | Pill: "Copied · press ⌘V to paste". |
 | Microphone permission off, dictate | Pill shows the "Microphone access is off..." error, which clears after ~5 s. |
 | Change the shortcut in Settings (click the field, press e.g. ⌥⌘D) | The new shortcut works and the old one doesn't. Pressing the shortcut while the field is recording doesn't start a dictation. |
@@ -63,11 +82,35 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Use AirPods or another Bluetooth mic | Note whether the first words are cut off (the Bluetooth mic takes time to start). |
 | Quit from the menu bar | The app exits. |
 
-## 5. What to send back
+## 6. Transcription (Milestone 2)
+
+With `VOCA_PROVIDER=fake`:
+
+| Step | Expected |
+| ---- | -------- |
+| Dictate in English | "This is a test transcript from Voca. (N s)" is pasted. |
+| Switch to Čeština, dictate | "Zkušební přepis: příliš žluťoučký kůň úpěl ďábelské ódy." is pasted with every accent intact. |
+
+With `VOCA_PROVIDER=deepgram` and your key:
+
+| Step | Expected |
+| ---- | -------- |
+| Dictate an English sentence | Your words, punctuated and capitalized, within about a second of releasing. |
+| Hold the shortcut ~2 s without speaking | Pill: "Didn't catch anything"; nothing is pasted. |
+| Dictate in Czech (language: Čeština) | Czech text with diacritics. Note the quality, and whether English words mixed in come out right. |
+| Start speaking the moment you press | Note whether the first word is missing. The log line "Microphone delivered audio N ms after the shortcut" says how long the mic took. |
+| Long dictation (1–2 minutes) | Works; "Transcribing…" lasts a few seconds. |
+| Stop the server (Ctrl+C), dictate | Pill: "Can't reach the Voca server at http://127.0.0.1:8787. Is it running?" |
+| Settings → Transcription → Remove the token, dictate | Pill: "Add your access token in Voca Settings → Transcription." |
+| Save a made-up token, then Test connection | "The server didn't accept this access token. Check it in Voca Settings." |
+| Put a wrong `DEEPGRAM_API_KEY` in `.env`, restart the server, dictate | Pill: "The server's Deepgram API key was rejected. Check DEEPGRAM_API_KEY on the server." |
+| Set `VOCA_DAILY_LIMIT_MINUTES=0.1` (6 s), restart, dictate for ~8 s, then again | The second time: "You've used today's 0.1 minutes of dictation…" |
+
+## 7. What to send back
 
 For anything unexpected, please note:
 
 - macOS version, Intel or Apple Silicon, keyboard layout (e.g. Czech QWERTZ).
 - The app you were dictating into, and what happened versus what was expected.
-- The log file: Settings → "Open logs" (`~/Library/Logs/com.vocastt.desktop/`). Logs contain
-  state changes and errors, never your dictated text.
+- The app's log file: Settings → "Open logs" (`~/Library/Logs/com.vocastt.desktop/`), and the
+  server's terminal output. Neither contains your dictated text or your token.

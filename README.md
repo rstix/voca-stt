@@ -3,23 +3,21 @@
 Push-to-talk dictation for macOS. Hold a shortcut, speak, release, and the text appears wherever
 your cursor is: Slack, VS Code, browsers, mail, editors.
 
-> **Status: Milestone 1, the skeleton of the full flow.** The whole loop is built: shortcut →
-> microphone → paste into the focused app. Transcription is still a placeholder: Voca pastes a
-> line like `[Voca test · EN · 3.2 s · peak -18 dBFS]` instead of your words. Real speech-to-text
-> (Deepgram, through a small server) is Milestone 2.
+> **Status: Milestone 2, real transcription.** Recordings go to the Voca server
+> (`services/api`), which sends them to Deepgram Nova-3 and returns the text. Run the server on
+> your Mac; hosting it for friends comes later.
 >
-> **Tested on a Mac (20 Oct 2026, CI build):** the shortcut, microphone permission and recording,
-> pasting at the cursor in Slack, VS Code and Chrome without stealing focus, clipboard restore,
-> and the recording indicator all work. Not checked yet: whether first words get cut off (easy
-> to judge with real transcription), full-screen apps, other Spaces, multiple displays,
-> Bluetooth microphones and the failure paths. See [Testing on a Mac](docs/testing-on-mac.md).
+> **Tested on a Mac (Milestone 1 build):** the shortcut, microphone, pasting at the cursor in
+> Slack, VS Code and Chrome without stealing focus, clipboard restore and the indicator.
+> **Not yet tested on a Mac:** anything from Milestone 2, i.e. real transcription and the new
+> Settings. See [Testing on a Mac](docs/testing-on-mac.md).
 
 ## How it works
 
 - Menu-bar app (Tauri 2), no Dock icon.
 - Hold **⌃⌥Space** (configurable) to record from the default microphone. When you release, the
-  text goes onto the clipboard, Voca presses ⌘V for you in the focused app, and then puts your
-  previous clipboard back.
+  recording is sent to your Voca server and transcribed. The text goes onto the clipboard, Voca
+  presses ⌘V for you in the focused app, and then puts your previous clipboard back.
 - A small indicator near the bottom of the screen shows recording, transcribing and the result.
   It never takes keyboard focus away from the app you're typing in.
 - The last 20 dictations are kept on this Mac as a backup, so a failed paste never loses text.
@@ -31,10 +29,11 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 ```
 apps/desktop/              Tauri app
   src/                     React UI: settings window and recording indicator (display only)
-  src-tauri/src/           Rust: state machine, controller, microphone, paste, permissions, menu bar
+  src-tauri/src/           Rust: state machine, controller, microphone, upload, paste, menu bar
     macos/                 all macOS-specific code
-docs/                      architecture, development, permissions, manual test plan
-.github/workflows/ci.yml   CI: UI checks on Linux; Rust checks and Voca.app build on macOS
+services/api/              Voca server (FastAPI): tokens, limits, Deepgram
+docs/                      architecture, development, server, permissions, manual test plan
+.github/workflows/ci.yml   CI: UI and server checks on Linux; Rust checks and Voca.app on macOS
 ```
 
 ## Quick start (on a Mac)
@@ -42,25 +41,33 @@ docs/                      architecture, development, permissions, manual test p
 Prerequisites and details are in [docs/development.md](docs/development.md).
 
 ```sh
+# The server (details: docs/server.md)
+cd services/api && cp .env.example .env
+uv run voca-api token roman      # then put your Deepgram key and the printed line in .env
+uv run voca-api
+
+# The app
 cd apps/desktop
 pnpm install
 pnpm tauri build --bundles app   # builds src-tauri/target/release/bundle/macos/Voca.app
 ```
 
-Then follow [docs/testing-on-mac.md](docs/testing-on-mac.md).
+Then paste your token in Voca Settings → Transcription and follow
+[docs/testing-on-mac.md](docs/testing-on-mac.md).
 
 ## Docs
 
 - [Architecture and decisions](docs/architecture.md)
 - [Development](docs/development.md)
+- [The Voca server](docs/server.md)
 - [macOS permissions and signing](docs/macos-permissions.md)
 - [Testing on a Mac](docs/testing-on-mac.md)
 
 ## Roadmap
 
-1. **Desktop foundation, the full flow with a placeholder transcript** (this milestone).
-2. **Transcription.** A FastAPI service (`services/api`) with a personal token per user, Deepgram
-   Nova-3 transcribing each recording after release, and a provider interface so other speech
-   services can be swapped in. The app uploads the recording on release.
+1. ✅ **Desktop foundation**: the full flow with a placeholder transcript.
+2. **Transcription** (this milestone). A FastAPI service with a token and daily limit per person,
+   Deepgram Nova-3 transcribing each recording after release, and a provider interface so other
+   speech services can be swapped in.
 3. **Polished dictation loop.** Optional streaming, onboarding, more error handling.
 4. **Reliability and sharing.** Signing and notarization, deployment, sharing with friends.

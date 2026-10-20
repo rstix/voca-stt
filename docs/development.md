@@ -28,6 +28,12 @@ From `apps/desktop/src-tauri`:
 | `cargo clippy --all-targets -- -D warnings` | Lint |
 | `cargo fmt` | Format |
 
+## The server
+
+See [server.md](server.md). From `services/api`: `uv run voca-api` runs it, `uv run pytest`
+tests it (with a fake Deepgram), and `uv run ruff check . && uv run ruff format --check .` lints
+it.
+
 ## Where things are
 
 | Path | Contents |
@@ -35,7 +41,8 @@ From `apps/desktop/src-tauri`:
 | `src-tauri/src/state.rs` | Dictation state machine and its tests: start here |
 | `src-tauri/src/controller.rs` | Runs the state machine and carries out its effects |
 | `src-tauri/src/audio.rs` | Microphone capture |
-| `src-tauri/src/transcribe.rs` | Placeholder transcription (replaced in Milestone 2) |
+| `src-tauri/src/transcribe.rs` | Uploads recordings to the Voca server |
+| `src-tauri/src/wav.rs` | Resampling to 16 kHz and WAV encoding |
 | `src-tauri/src/insert.rs` | Paste into the focused app |
 | `src-tauri/src/macos/` | Clipboard, keyboard events, permissions, indicator window |
 | `src-tauri/src/tray.rs` | Menu-bar icon and menu |
@@ -52,6 +59,7 @@ errors, never dictated text.
 `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`:
 
 - **Desktop UI** (Ubuntu): `pnpm check` and `pnpm build`.
+- **Server** (Ubuntu): ruff and pytest.
 - **Desktop app** (macOS runner): `cargo fmt --check`, clippy, `cargo test`, then builds an
   unsigned `Voca.app` and uploads it as the `Voca-macos-unsigned` artifact (zipped, kept 14
   days). This is the only job that compiles and links the real macOS app. macOS runner minutes

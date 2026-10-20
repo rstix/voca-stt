@@ -11,15 +11,15 @@
  │                 effects: start/stop mic · transcribe · remember · paste    │
  │                                      ▼                                     │
  │   audio.rs (cpal)   transcribe.rs   app_state.rs (history)   insert.rs     │
- │   mic → memory      M1: placeholder  last 20, local JSON     clipboard+⌘V  │
- │                     M2: Voca server                                        │
+ │   mic → memory      upload to the    last 20, local JSON     clipboard+⌘V  │
+ │                     Voca server                                            │
  │                                      │                                     │
  │            status events ◀───────────┘                                     │
  │   React UI (web view): settings window, recording indicator, menu bar      │
  └────────────────────────────────────────────────────────────────────────────┘
-                     │ (Milestone 2)
+                     │ HTTPS (or http on this Mac): 16 kHz WAV + access token
                      ▼
-        Voca server (FastAPI) ──▶ Deepgram Nova-3 (the API key stays on the server)
+        Voca server (services/api, FastAPI) ──▶ Deepgram Nova-3 (the API key stays here)
 ```
 
 ## The dictation state machine
@@ -112,3 +112,8 @@ dictated text.
 | 9  | A server holds the Deepgram key (FastAPI, Milestone 2) | The app will be shared with friends, so the key must not ship in the app. The server issues per-user tokens, enforces limits, and hides the provider, so providers can be swapped without app updates. Later AI cleanup belongs there too. |
 | 10 | Explicit language setting (en/cs/es) with a menu-bar switch | Deepgram has no language detection for live streaming, and we couldn't confirm Czech in its mixed-language mode. Nova-3 does support Czech on its own (improved models, Aug 2026). Automatic detection for after-release transcription is worth trying in Milestone 2. |
 | 11 | Bundle id `com.vocastt.desktop` | macOS ties permissions and the data folder to it. Changing it later resets both. |
+| 12 | Upload 16 kHz mono 16-bit WAV, resampled in Rust (windowed sinc, precomputed per phase) | A third of the size of 48 kHz with no loss for speech recognition; no extra dependency. Silent recordings (peak under -60 dBFS) aren't uploaded at all. |
+| 13 | Access token in an owner-only file, not the Keychain (for now) | Unsigned builds change identity on every rebuild, which would trigger a Keychain password prompt after each update. Move to the Keychain with Developer ID signing (Milestone 4). |
+| 14 | Server: plain HTTP JSON, hashed tokens, in-memory limits, a `fake` provider | Small enough to read in one sitting. The fake provider lets the whole loop run without a Deepgram key, in tests and on a Mac. |
+| 15 | `reqwest` (blocking, native TLS) in the app; `httpx2` on the server | reqwest is already in Tauri's dependency tree, and native TLS uses macOS's Security framework instead of bundled crypto. Starlette (FastAPI's base) has moved its test client to `httpx2`, the maintained fork of httpx. |
+| 16 | `http://` only for localhost | The token must never cross a network unencrypted; a remote server needs HTTPS. |
