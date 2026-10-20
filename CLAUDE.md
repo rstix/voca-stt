@@ -1,0 +1,82 @@
+# CLAUDE.md
+
+Guidance for AI coding agents working in this repository.
+
+## Project
+
+Voca is push-to-talk dictation for macOS, built with Tauri 2, React/TypeScript and Rust. It's a
+personal MVP that will be shared with a few friends and may become a product. The owner does not
+write Rust, so keep the Rust simple, commented, and covered by tests.
+
+Milestone status lives in `README.md` (Roadmap). Architecture and decisions are in
+`docs/architecture.md`. Record new decisions there.
+
+## Architecture rules
+
+- The dictation logic lives in Rust (`apps/desktop/src-tauri/src`). React (`apps/desktop/src`)
+  only renders state events and edits settings. Don't move logic into the web view: it is
+  hidden most of the time and can be throttled.
+- `state.rs` is a pure state machine (`Machine::handle(Event) -> Vec<Effect>`). Add behaviour
+  there first, with unit tests. Hardware and OS work happens when `controller.rs` executes the
+  effects.
+- Each recording has a session id. Events from older sessions must be ignored; that is what keeps
+  late and duplicate events harmless.
+- All macOS FFI and AppKit code goes in `src/macos/`. Other modules call it through small
+  `cfg`-gated wrappers so the crate still compiles (and its tests run) on Linux.
+- Never hold an `AppState` mutex while calling a Tauri API that waits for the main thread (menus,
+  tray, global-shortcut registration). The shortcut handler runs on the main thread and only
+  reads an atomic.
+- The recording indicator must never take keyboard focus. It is a non-focusable window shown with
+  `orderFrontRegardless` (`src/macos/window.rs`). Otherwise ⌘V would paste into Voca itself.
+- `src/types.ts` mirrors the Rust serde types (camelCase). Keep the two in sync.
+
+## Privacy and security
+
+- Never log dictated text, audio or secrets. Log phases and outcomes only (`Event::name()`,
+  `controller::describe`).
+- Audio stays in memory and is never written to disk.
+- No API keys in the desktop app or in git. From Milestone 2 the Deepgram key lives on the
+  server, in environment variables documented in `.env.example`.
+
+## Commands
+
+Run from `apps/desktop`:
+
+```sh
+pnpm install
+pnpm check            # tsc + eslint + prettier --check + vitest
+pnpm build            # production web build
+pnpm tauri dev        # run the app (macOS for real use)
+pnpm tauri build --bundles app
+```
+
+Rust, from `apps/desktop/src-tauri`:
+
+```sh
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+```
+
+Type-check the macOS build from Linux. This catches most macOS compile errors without a Mac:
+
+```sh
+rustup target add aarch64-apple-darwin
+CC_aarch64_apple_darwin=clang AR_aarch64_apple_darwin=llvm-ar \
+  cargo clippy --target aarch64-apple-darwin --all-targets -- -D warnings
+```
+
+Building on Linux needs the Tauri system packages (see `docs/development.md`).
+
+## Being honest about verification
+
+- Linux and CI can compile and unit-test the app. They cannot verify macOS runtime behaviour:
+  permissions, focus, paste, global shortcuts, the indicator. Never claim those work unless
+  someone tested them on a Mac, and list them as unverified.
+- The manual test plan is `docs/testing-on-mac.md`. Update it when behaviour changes.
+
+## Conventions
+
+- TypeScript strict. Rust edition 2024, `cargo fmt`, clippy clean with `-D warnings`.
+- Errors that reach the UI are user-facing `String`s: say what happened and what to do next.
+- Keep dependencies minimal. Prefer maintained Tauri plugins and `objc2` crates over custom FFI;
+  small raw FFI for stable C APIs (CoreGraphics, AX) is fine.
+- Small, reviewable changes. Run the checks above before calling something done.
