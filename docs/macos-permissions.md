@@ -4,7 +4,7 @@
 
 | Permission | Why | Without it |
 | ---------- | --- | ---------- |
-| **Microphone** | Record while the shortcut is held | Recording fails with "Microphone access is off" (macOS may also just deliver silence; the pill then says "Didn't hear anything…" and points to the microphone settings) |
+| **Microphone** | Record while the shortcut is held | Recording fails with "Microphone access is off" (macOS may also just deliver silence; the pill then says "No sound from the mic…" and points to the permission and input volume) |
 | **Accessibility** | Press ⌘V in other apps | Text is copied to the clipboard instead, and the indicator says so |
 
 Voca does **not** need Input Monitoring or Screen Recording. The global shortcut uses the standard

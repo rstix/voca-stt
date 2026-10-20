@@ -9,7 +9,9 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_TOKEN_ENTRY = re.compile(r"^(?P<name>[A-Za-z0-9_.-]{1,40}):(?P<hash>[0-9a-f]{64})$")
+# What a person's name in VOCA_TOKENS may look like.
+NAME_PATTERN = r"[A-Za-z0-9_.-]{1,40}"
+_TOKEN_ENTRY = re.compile(rf"^(?P<name>{NAME_PATTERN}):(?P<hash>[0-9a-f]{{64}})$")
 
 
 class Settings(BaseSettings):

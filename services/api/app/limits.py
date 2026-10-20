@@ -67,8 +67,8 @@ class UsageLimiter:
                 raise ApiError(
                     429,
                     "daily_limit",
-                    f"That recording is longer than the {left / 60:.1f} minutes of dictation you "
-                    "have left today. The limit resets at midnight UTC.",
+                    f"Longer than the {_duration(left)} of dictation you have left today. "
+                    "Resets at midnight UTC.",
                 )
             self._seconds_used[key] += seconds
             return Reservation(self, key, seconds)
@@ -88,6 +88,15 @@ class UsageLimiter:
     def minutes_used_today(self, user: str) -> float:
         with self._lock:
             return self._seconds_used[(user, self._today())] / 60
+
+
+def _duration(seconds: float) -> str:
+    """'45 seconds' or '2.5 minutes'. Rounded down, so it never promises more than is left."""
+    if seconds < 60:
+        whole = int(seconds)
+        return f"{whole} second{'' if whole == 1 else 's'}"
+    minutes = int(seconds / 6) / 10  # in tenths
+    return f"{minutes:g} minute{'' if minutes == 1 else 's'}"
 
 
 class Reservation:

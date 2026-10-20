@@ -83,11 +83,9 @@ export function TranscriptionSettings({
   };
 
   const testConnection = async () => {
+    // Save a pending address edit first (quick), then show progress for the check itself.
+    if (!(await saveUrl())) return;
     setCheck({ state: "checking" });
-    if (!(await saveUrl())) {
-      setCheck({ state: "idle" });
-      return;
-    }
     try {
       setCheck({ state: "ok", account: await api.testConnection() });
     } catch (reason) {

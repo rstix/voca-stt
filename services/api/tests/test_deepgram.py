@@ -101,18 +101,30 @@ def test_unexpected_answer_shape_is_not_retryable():
 
 
 def test_only_connection_failures_are_retryable():
-    # After a timeout Deepgram may still be working on (and billing) the request, so it isn't
-    # sent again. A refused connection never reached Deepgram, so retrying is safe.
-    def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("slow", request=request)
+    # After a timeout or a dropped connection Deepgram may still be working on (and billing)
+    # the request, so it isn't sent again. A refused connection never reached Deepgram.
+    def failing_with(error_type):
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise error_type("failed", request=request)
 
-    def refused(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
+        return handler
 
-    for handler, status, retryable in ((timeout, 504, False), (refused, 503, True)):
+    cases = [
+        (httpx.ConnectError, 503, True, False),
+        (httpx.ConnectTimeout, 503, True, False),
+        (httpx.ReadTimeout, 504, False, True),
+        (httpx.ReadError, 502, False, True),
+        (httpx.RemoteProtocolError, 502, False, True),
+    ]
+    for error_type, status, retryable, may_be_billed in cases:
         with pytest.raises(ProviderError) as caught:
-            transcribe(provider_with(handler))
-        assert (caught.value.status, caught.value.retryable) == (status, retryable)
+            transcribe(provider_with(failing_with(error_type)))
+        error = caught.value
+        assert (error.status, error.retryable, error.may_be_billed) == (
+            status,
+            retryable,
+            may_be_billed,
+        ), error_type
 
 
 def test_error_details_are_logged_without_the_key(caplog):

@@ -92,13 +92,21 @@ pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings
     let state = app.state::<AppState>();
     let _one_at_a_time = state.settings_update.lock().unwrap();
     patch.validate()?;
+    let shortcut_requested = patch.shortcut.is_some();
     let old = state.settings.lock().unwrap().clone();
     let new = patch.apply_to(&old);
 
     let shortcut_broken = state.shortcut_error.lock().unwrap().is_some();
-    if new.shortcut != old.shortcut || shortcut_broken {
+    if new.shortcut != old.shortcut || (shortcut_broken && shortcut_requested) {
         shortcut::activate(app, &new.shortcut)?;
         *state.shortcut_error.lock().unwrap() = None;
+    } else if shortcut_broken {
+        // Retry the shortcut that failed earlier, but don't let it block an unrelated change
+        // (say, the server address while another app holds the shortcut).
+        match shortcut::activate(app, &new.shortcut) {
+            Ok(()) => *state.shortcut_error.lock().unwrap() = None,
+            Err(err) => log::warn!("Shortcut still unavailable: {err}"),
+        }
     }
     // Store the new settings before clearing history, so a dictation finishing right now
     // already sees "keep history" off (see `remember`).

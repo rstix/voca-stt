@@ -24,6 +24,8 @@ cpal = "0.18"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls"] }
 # Shared byte buffers, so a retried upload doesn't copy the recording.
 bytes = "1"
+# Only to recognise HTTPS handshake failures; reqwest already uses it for TLS.
+native-tls = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

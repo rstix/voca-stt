@@ -111,7 +111,8 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
         try:
             transcript = await provider.transcribe(audio, language=language, seconds=seconds)
         except ProviderError as error:
-            reservation.release()
+            if not error.may_be_billed:
+                reservation.release()
             raise ApiError(
                 error.status, "provider_error", error.message, retryable=error.retryable
             ) from error

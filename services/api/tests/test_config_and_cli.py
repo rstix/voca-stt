@@ -94,7 +94,7 @@ def test_setup_never_overwrites_an_existing_env_file(monkeypatch, tmp_path):
 
 
 def test_names_cannot_break_the_token_list(monkeypatch, tmp_path):
-    for name in ("ro:man", "anna,eve", "two words"):
+    for name in ("ro:man", "anna,eve", "two words", "x" * 41):
         with pytest.raises(SystemExit, match="letters, digits"):
             run_setup(monkeypatch, tmp_path, key="", name=name)
     assert not (tmp_path / ".env").exists()

@@ -4247,6 +4247,7 @@ dependencies = [
  "bytes",
  "cpal",
  "log",
+ "native-tls",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",

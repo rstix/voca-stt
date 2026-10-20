@@ -1,8 +1,12 @@
 import logging
 import struct
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app import limits
+from app.errors import ApiError
+from app.limits import UsageLimiter
 from app.main import create_app
 from app.providers import ProviderError, Transcript
 from app.providers.fake import FakeProvider
@@ -127,8 +131,8 @@ def test_daily_limit_blocks_further_dictation():
         assert too_long.status_code == 429
         assert too_long.json()["error"] == {
             "code": "daily_limit",
-            "message": "That recording is longer than the 0.0 minutes of dictation you have "
-            "left today. The limit resets at midnight UTC.",
+            "message": "Longer than the 1 second of dictation you have left today. "
+            "Resets at midnight UTC.",
             "retryable": False,
         }
         assert post_recording(client, make_wav(1.0)).status_code == 200
@@ -184,6 +188,37 @@ def test_provider_errors_are_passed_on_with_their_message():
         }
         # Failed transcriptions don't count against the daily limit.
         assert client.get("/v1/me", headers=auth()).json()["minutesUsedToday"] == 0.0
+
+
+def test_usage_still_counts_when_the_provider_may_have_billed():
+    error = ProviderError(
+        "Deepgram took too long.", status=504, retryable=False, may_be_billed=True
+    )
+    with TestClient(create_app(make_settings(), RecordingProvider(error))) as client:
+        assert post_recording(client, make_wav(6.0)).status_code == 504
+        assert client.get("/v1/me", headers=auth()).json()["minutesUsedToday"] == 0.1
+
+
+def test_limit_messages_fit_the_dictation_pill():
+    # The app's pill shows about 85 characters; longer messages are cut off.
+    limiter = UsageLimiter(daily_limit_minutes=60, requests_per_minute=1)
+    limiter.reserve("roman", 60 * 60 - 59.5)
+    with pytest.raises(ApiError) as too_long:
+        limiter.reserve("roman", 60)
+    assert "the 59 seconds of dictation" in too_long.value.message
+    limiter.reserve("roman", 59.5)
+    with pytest.raises(ApiError) as used_up:
+        limiter.reserve("roman", 1)
+    for error in (too_long.value, used_up.value):
+        assert len(error.message) <= 85, error.message
+
+
+def test_remaining_time_is_rounded_down():
+    assert limits._duration(1.9) == "1 second"
+    assert limits._duration(59.9) == "59 seconds"
+    assert limits._duration(60) == "1 minute"
+    assert limits._duration(149.9) == "2.4 minutes"
+    assert limits._duration(3600) == "60 minutes"
 
 
 def test_dictated_text_never_reaches_the_logs(caplog):

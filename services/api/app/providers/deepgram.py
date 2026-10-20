@@ -38,15 +38,28 @@ class DeepgramProvider:
             response = await self._client.post(
                 self._url, params=params, headers=headers, content=audio
             )
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            # The request never reached Deepgram, so sending it again is safe.
+            log.warning("Couldn't connect to Deepgram: %s", type(error).__name__)
+            raise ProviderError(
+                "Couldn't reach Deepgram. Try again.", status=503, retryable=True
+            ) from error
         except httpx.TimeoutException as error:
             # Deepgram may still have processed (and billed) it: don't retry automatically.
             raise ProviderError(
-                "Deepgram took too long to answer. Try again.", status=504, retryable=False
+                "Deepgram took too long to answer. Try again.",
+                status=504,
+                retryable=False,
+                may_be_billed=True,
             ) from error
         except httpx.HTTPError as error:
+            # The connection broke mid-request: Deepgram may have processed it, as above.
             log.warning("Deepgram request failed: %s", type(error).__name__)
             raise ProviderError(
-                "Couldn't reach Deepgram. Try again.", status=503, retryable=True
+                "The connection to Deepgram dropped. Try again.",
+                status=502,
+                retryable=False,
+                may_be_billed=True,
             ) from error
 
         if response.status_code != 200:

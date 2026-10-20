@@ -93,7 +93,7 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | ---- | -------- |
 | Dictate an English sentence | Your words, punctuated and capitalized, within about a second of releasing. |
 | Hold the shortcut ~2 s without speaking | Pill: "Didn't catch anything"; nothing is pasted. |
-| System Settings → Sound → Input: drag the input volume to zero, dictate | Pill: "Didn't hear anything. If you spoke, check the microphone input…"; nothing is uploaded. Set the volume back. |
+| System Settings → Sound → Input: drag the input volume to zero, dictate | Pill: "No sound from the mic. Check Voca's microphone permission and the input volume."; nothing is uploaded. Set the volume back. |
 | Dictate in Czech (language: Čeština) | Czech text with diacritics. Note the quality, and whether English words mixed in come out right. |
 | Start speaking the moment you press | Note whether the first word is missing. The log line "Microphone delivered audio N ms after the shortcut" says how long the mic took. |
 | Long dictation (1–2 minutes) | Works; "Transcribing…" lasts a few seconds. |
@@ -101,7 +101,7 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | Settings → Transcription → Remove the token, dictate | Pill: "Add your access token in Voca Settings → Transcription." |
 | Save a made-up token, then Test connection | "The server didn't accept this access token. Check it in Voca Settings." |
 | Put a wrong `DEEPGRAM_API_KEY` in `.env`, restart the server, dictate | Pill: "The server's Deepgram API key was rejected. Check DEEPGRAM_API_KEY on the server." |
-| Set `VOCA_DAILY_LIMIT_MINUTES=0.1` (6 s), restart, dictate for ~8 s, then again | The second time: "You've used today's 0.1 minutes of dictation…" |
+| Set `VOCA_DAILY_LIMIT_MINUTES=0.1` (6 s), restart, dictate for ~4 s, then ~4 s again | The first works. The second: "Longer than the 2 seconds of dictation you have left today. Resets at midnight UTC." (the number depends on how long the first one was). Remove the setting afterwards and restart. |
 
 ## 7. What to send back
 

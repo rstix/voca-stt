@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .auth import hash_token, new_token
+from .config import NAME_PATTERN
 
 
 def main() -> None:
@@ -37,9 +38,9 @@ def main() -> None:
 
 
 def _checked_name(name: str) -> str:
-    # Names end up in "name:hash" entries, so they can't contain separators.
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
-        sys.exit("Use only letters, digits, '.', '_' or '-' in the name, e.g. roman.")
+    # Names end up in "name:hash" entries in VOCA_TOKENS.
+    if not re.fullmatch(NAME_PATTERN, name):
+        sys.exit("Use up to 40 letters, digits, '.', '_' or '-' for the name, e.g. roman.")
     return name
 
 

@@ -18,11 +18,15 @@ class Transcript:
 class ProviderError(Exception):
     """A provider failure, with a message meant for the person dictating."""
 
-    def __init__(self, message: str, *, status: int, retryable: bool):
+    def __init__(self, message: str, *, status: int, retryable: bool, may_be_billed: bool = False):
         super().__init__(message)
         self.message = message
         self.status = status
+        # Safe to send the same recording again: it certainly wasn't transcribed.
         self.retryable = retryable
+        # The provider may have transcribed (and billed) it anyway, e.g. after a timeout, so it
+        # still counts against the daily limit.
+        self.may_be_billed = may_be_billed
 
 
 class SpeechProvider(Protocol):

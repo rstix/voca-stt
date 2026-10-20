@@ -45,8 +45,9 @@ recording as 16 kHz mono 16-bit WAV (about 32 KB per second). The answer is
 
 Errors always look like `{"error": {"code": "…", "message": "…", "retryable": true|false}}`. The
 app shows `message` as is, and retries once when `retryable` is true. Only failures where
-retrying is safe and might help are retryable (Deepgram busy or unreachable). A timeout isn't:
-Deepgram may still be working on the first request, and would bill twice.
+retrying is safe and might help are retryable (Deepgram busy or unreachable). A timeout or a
+dropped connection isn't: Deepgram may still be working on the first request, and would bill
+twice. For the same reason those still count against the daily limit.
 
 | Code | When |
 | ---- | ---- |

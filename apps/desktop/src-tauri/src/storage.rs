@@ -52,7 +52,8 @@ fn write<T: Serialize>(path: &Path, value: &T, private: bool) -> Result<(), Stri
 
 /// Writes `bytes` to a freshly created file. A private file is created owner-only (0600), so the
 /// secret is never readable by others, not even for a moment. A leftover file from a crash is
-/// removed first, because permissions are only set when a file is created.
+/// removed first, because permissions are only set when a file is created. It isn't fsynced:
+/// on macOS that is a full disk flush, and history is written during each dictation.
 fn write_new_file(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
@@ -67,9 +68,7 @@ fn write_new_file(path: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     let _ = private;
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    options.open(path)?.write_all(bytes)
 }
 
 #[cfg(test)]
