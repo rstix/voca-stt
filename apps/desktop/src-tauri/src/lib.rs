@@ -1,0 +1,120 @@
+//! Voca: hold a shortcut, speak, release, and the text appears where your cursor is.
+//!
+//! How the pieces fit:
+//! - `shortcut` turns key presses/releases into events for the `controller`.
+//! - `controller` runs the `state` machine and carries out its effects using `audio`
+//!   (microphone), `transcribe` (speech to text) and `insert` (paste into the focused app).
+//! - `app_state` holds settings and recent dictations and keeps the UI (`windows`, `tray`) in sync.
+//! - `commands` are what the React UI calls.
+//! - `macos` contains all macOS-specific code.
+
+mod app_state;
+mod audio;
+mod commands;
+mod controller;
+mod history;
+mod insert;
+#[cfg(target_os = "macos")]
+mod macos;
+mod permissions;
+mod settings;
+mod shortcut;
+mod state;
+mod storage;
+mod transcribe;
+mod tray;
+mod windows;
+
+use tauri::Manager;
+
+use crate::{
+    app_state::{AppState, Paths},
+    controller::Controller,
+    history::History,
+    settings::Settings,
+};
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(shortcut::on_event)
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::update_settings,
+            commands::set_shortcut_suspended,
+            commands::get_permissions,
+            commands::request_microphone_access,
+            commands::request_accessibility_access,
+            commands::open_privacy_settings,
+            commands::copy_history_entry,
+            commands::clear_history,
+            commands::open_logs_folder,
+        ])
+        .setup(|app| {
+            setup(app)?;
+            Ok(())
+        })
+        .on_window_event(windows::on_window_event)
+        .build(tauri::generate_context!())
+        .expect("error while building Voca")
+        .run(|_app, event| {
+            // Voca lives in the menu bar: closing its last window must not quit it.
+            if let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // Menu-bar app: no Dock icon. (The bundled app also sets LSUIElement in Info.plist.)
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    let config_dir = app.path().app_config_dir()?;
+    let paths = Paths {
+        settings: config_dir.join("settings.json"),
+        history: config_dir.join("history.json"),
+    };
+    let first_run = !paths.settings.exists();
+    let settings: Settings = storage::read_json(&paths.settings).unwrap_or_default();
+    let history = if settings.keep_history {
+        History::from_entries(storage::read_json(&paths.history).unwrap_or_default())
+    } else {
+        History::default()
+    };
+
+    let handle = app.handle().clone();
+    let controller = Controller::spawn(handle.clone());
+    app.manage(AppState::new(settings.clone(), history, controller, paths));
+
+    windows::create(&handle)?;
+    tray::create(&handle)?;
+
+    let shortcut_ok = match shortcut::activate(&handle, &settings.shortcut) {
+        Ok(()) => true,
+        Err(err) => {
+            log::error!("{err}");
+            *app.state::<AppState>().shortcut_error.lock().unwrap() = Some(err);
+            tray::refresh(&handle);
+            false
+        }
+    };
+
+    // Open Settings when there is something to set up.
+    if first_run || !shortcut_ok || !permissions::check().all_granted() {
+        windows::show_settings(&handle);
+    }
+    log::info!("Voca {} started", app.package_info().version);
+    Ok(())
+}
