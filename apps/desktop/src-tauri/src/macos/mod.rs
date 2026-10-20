@@ -1,0 +1,7 @@
+//! macOS-only integrations. Everything that talks to AppKit, CoreGraphics or AVFoundation
+//! lives here; the rest of the app calls it through small platform-neutral wrappers.
+
+pub mod keyboard;
+pub mod pasteboard;
+pub mod permissions;
+pub mod window;

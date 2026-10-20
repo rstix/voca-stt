@@ -1,0 +1,182 @@
+//! State shared across the app (settings, recent dictations, current status) and the operations
+//! that change it. Every change is saved, sent to the UI as an event, and reflected in the menu.
+//!
+//! Locks are only held briefly to copy data in or out, never while calling Tauri APIs that wait
+//! for the main thread, so menu clicks and shortcut events can't deadlock against the controller.
+//! The one exception is `settings_update`, which serializes whole settings changes (including
+//! registering a new shortcut); the main thread never takes it.
+
+use std::{
+    path::PathBuf,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::{
+    controller::Controller,
+    history::{Entry, History},
+    insert::{self, InsertOptions},
+    settings::{Language, Settings, SettingsPatch},
+    shortcut::{self, ActiveShortcut},
+    state::StateView,
+    storage, tray,
+};
+
+/// Events sent to the web UI.
+pub mod events {
+    pub const STATE: &str = "voca://state";
+    pub const SETTINGS: &str = "voca://settings";
+    pub const HISTORY: &str = "voca://history";
+    pub const PERMISSIONS: &str = "voca://permissions";
+    /// Microphone input level (RMS, 0.0–1.0), sent to the indicator ~20× a second while recording.
+    pub const LEVEL: &str = "voca://level";
+}
+
+pub struct Paths {
+    pub settings: PathBuf,
+    pub history: PathBuf,
+}
+
+pub struct AppState {
+    pub settings: Mutex<Settings>,
+    /// Held for a whole settings change, so concurrent changes apply one after another.
+    settings_update: Mutex<()>,
+    pub history: Mutex<History>,
+    pub status: Mutex<StateView>,
+    pub shortcut: ActiveShortcut,
+    /// Why the configured shortcut couldn't be registered, if it couldn't.
+    pub shortcut_error: Mutex<Option<String>>,
+    pub controller: Controller,
+    pub paths: Paths,
+}
+
+impl AppState {
+    pub fn new(settings: Settings, history: History, controller: Controller, paths: Paths) -> Self {
+        AppState {
+            settings: Mutex::new(settings),
+            settings_update: Mutex::new(()),
+            history: Mutex::new(history),
+            status: Mutex::new(StateView::Idle),
+            shortcut: ActiveShortcut::default(),
+            shortcut_error: Mutex::new(None),
+            controller,
+            paths,
+        }
+    }
+}
+
+/// Applies a settings change from the UI or the menu: validates it, switches the shortcut if it
+/// changed, saves, and updates every window and the menu.
+///
+/// Don't call this on the main thread: registering a new shortcut waits for the main thread.
+pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
+    let state = app.state::<AppState>();
+    let _one_at_a_time = state.settings_update.lock().unwrap();
+    let old = state.settings.lock().unwrap().clone();
+    let new = patch.apply_to(&old);
+    new.validate()?;
+
+    let shortcut_broken = state.shortcut_error.lock().unwrap().is_some();
+    if new.shortcut != old.shortcut || shortcut_broken {
+        shortcut::activate(app, &new.shortcut)?;
+        *state.shortcut_error.lock().unwrap() = None;
+    }
+    // Store the new settings before clearing history, so a dictation finishing right now
+    // already sees "keep history" off (see `remember`).
+    *state.settings.lock().unwrap() = new.clone();
+    if old.keep_history && !new.keep_history {
+        clear_history(app);
+    }
+    let saved = storage::write_json(&state.paths.settings, &new);
+
+    let _ = app.emit(events::SETTINGS, &new);
+    tray::refresh(app);
+    saved.map(|()| new)
+}
+
+pub fn set_language(app: &AppHandle, language: Language) -> Result<(), String> {
+    let patch = SettingsPatch {
+        language: Some(language),
+        ..SettingsPatch::default()
+    };
+    update_settings(app, patch).map(|_| ())
+}
+
+pub fn language(app: &AppHandle) -> Language {
+    app.state::<AppState>().settings.lock().unwrap().language
+}
+
+pub fn insert_options(app: &AppHandle) -> InsertOptions {
+    let settings = app.state::<AppState>().settings.lock().unwrap().clone();
+    InsertOptions {
+        auto_paste: settings.auto_paste,
+        restore_clipboard: settings.restore_clipboard,
+    }
+}
+
+/// Records a new status from the controller and shows it in the UI and the menu.
+pub fn set_status(app: &AppHandle, status: StateView) {
+    *app.state::<AppState>().status.lock().unwrap() = status.clone();
+    let _ = app.emit(events::STATE, &status);
+    tray::refresh(app);
+}
+
+/// Saves a finished dictation to Recent. Returns `false` if the user doesn't keep history.
+///
+/// The setting is checked, and the file written, while holding the history lock. Clearing takes
+/// the same lock, so a dictation finishing while history is being turned off can't write its
+/// text back to disk afterwards, and two writes never overlap.
+pub fn remember(app: &AppHandle, text: String, language: Language) -> bool {
+    let state = app.state::<AppState>();
+    let created_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64);
+    let entries = {
+        let mut history = state.history.lock().unwrap();
+        if !state.settings.lock().unwrap().keep_history {
+            return false;
+        }
+        history.add(text, language, created_at_ms);
+        let entries = history.entries().to_vec();
+        write_history_file(&state, &entries);
+        entries
+    };
+    announce_history(app, &entries);
+    true
+}
+
+pub fn clear_history(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    {
+        let mut history = state.history.lock().unwrap();
+        history.clear();
+        write_history_file(&state, &[]);
+    }
+    announce_history(app, &[]);
+}
+
+pub fn copy_history_entry(app: &AppHandle, id: u64) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let text = state
+        .history
+        .lock()
+        .unwrap()
+        .get(id)
+        .map(|entry| entry.text.clone());
+    let text = text.ok_or("That dictation is no longer in Recent")?;
+    insert::copy_text(&text)
+}
+
+/// Call while holding the history lock.
+fn write_history_file(state: &AppState, entries: &[Entry]) {
+    if let Err(err) = storage::write_json(&state.paths.history, &entries) {
+        log::warn!("Couldn't save recent dictations: {err}");
+    }
+}
+
+fn announce_history(app: &AppHandle, entries: &[Entry]) {
+    let _ = app.emit(events::HISTORY, entries);
+    tray::refresh(app);
+}

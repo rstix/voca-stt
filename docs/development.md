@@ -1,0 +1,81 @@
+# Development
+
+## Prerequisites (macOS)
+
+- macOS 12 or newer, Apple Silicon or Intel.
+- Xcode Command Line Tools: `xcode-select --install`
+- Rust (stable): <https://rustup.rs>
+- Node.js 22+ and pnpm 10: `brew install node pnpm` (or `corepack enable`)
+
+## Commands
+
+From `apps/desktop`:
+
+| Command | What it does |
+| ------- | ------------ |
+| `pnpm install` | Install JS dependencies |
+| `pnpm tauri dev` | Run the app with hot reload. Permissions are attributed to your terminal app, see [macos-permissions.md](macos-permissions.md). |
+| `pnpm tauri build --bundles app` | Build `src-tauri/target/release/bundle/macos/Voca.app` |
+| `pnpm check` | TypeScript, ESLint, Prettier check, Vitest |
+| `pnpm format` | Format the web code |
+| `pnpm build` | Production web build into `dist/` |
+
+From `apps/desktop/src-tauri`:
+
+| Command | What it does |
+| ------- | ------------ |
+| `cargo test` | Unit tests (state machine, settings, history, shortcut parsing, ...) |
+| `cargo clippy --all-targets -- -D warnings` | Lint |
+| `cargo fmt` | Format |
+
+## Where things are
+
+| Path | Contents |
+| ---- | -------- |
+| `src-tauri/src/state.rs` | Dictation state machine and its tests: start here |
+| `src-tauri/src/controller.rs` | Runs the state machine and carries out its effects |
+| `src-tauri/src/audio.rs` | Microphone capture |
+| `src-tauri/src/transcribe.rs` | Placeholder transcription (replaced in Milestone 2) |
+| `src-tauri/src/insert.rs` | Paste into the focused app |
+| `src-tauri/src/macos/` | Clipboard, keyboard events, permissions, indicator window |
+| `src-tauri/src/tray.rs` | Menu-bar icon and menu |
+| `src-tauri/Info.plist`, `Entitlements.plist` | Microphone usage text, menu-bar-only app, audio entitlement |
+| `src/Settings.tsx`, `src/Overlay.tsx` | The two views |
+
+## Logs
+
+`~/Library/Logs/com.vocastt.desktop/` (Settings → "Open logs"). They record state changes and
+errors, never dictated text.
+
+## CI
+
+`.github/workflows/ci.yml` runs on pull requests and on pushes to `main`:
+
+- **Desktop UI** (Ubuntu): `pnpm check` and `pnpm build`.
+- **Desktop app** (macOS runner): `cargo fmt --check`, clippy, `cargo test`, then builds an
+  unsigned `Voca.app` and uploads it as the `Voca-macos-unsigned` artifact (zipped, kept 14
+  days). This is the only job that compiles and links the real macOS app. macOS runner minutes
+  count extra on private repos.
+
+## Working from Linux (cloud sessions)
+
+The app can be compiled and its tests run on Linux. Install the Tauri system packages first:
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+  librsvg2-dev libasound2-dev libxdo-dev libssl-dev pkg-config build-essential clang llvm
+```
+
+Type-check the macOS build without a Mac. Dependencies are checked too; there is no linking,
+and nothing runs:
+
+```sh
+rustup target add aarch64-apple-darwin
+cd apps/desktop/src-tauri
+CC_aarch64_apple_darwin=clang AR_aarch64_apple_darwin=llvm-ar \
+  cargo clippy --target aarch64-apple-darwin --all-targets -- -D warnings
+```
+
+On Linux the app runs, but pasting and permissions are macOS-only. It's useful for checking the
+UI and the state flow (e.g. under `Xvfb`). None of this verifies macOS behaviour; see
+[testing-on-mac.md](testing-on-mac.md).
