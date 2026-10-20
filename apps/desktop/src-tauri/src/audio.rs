@@ -58,10 +58,10 @@ pub struct Recorder {
 impl Recorder {
     /// Starts capturing from the default microphone. Returns immediately; if the device can't be
     /// opened, `on_error` is called from the audio thread. `level` receives the current input
-    /// level (RMS as `f32` bits) for the recording indicator.
-    pub fn start(level: Arc<AtomicU32>, on_error: ErrorHandler) -> Recorder {
+    /// level (RMS as `f32` bits) for the recording indicator. `requested_at` (the shortcut press)
+    /// is only used to log how long the microphone took to start.
+    pub fn start(level: Arc<AtomicU32>, on_error: ErrorHandler, requested_at: Instant) -> Recorder {
         let (stop, stopped) = mpsc::channel();
-        let requested_at = Instant::now();
         let thread = thread::Builder::new()
             .name("voca-audio".into())
             .spawn(move || {

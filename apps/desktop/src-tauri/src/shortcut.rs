@@ -163,16 +163,25 @@ pub fn set_suspended(app: &AppHandle, suspended: bool) -> Result<(), String> {
         return Ok(());
     }
     let plugin = app.global_shortcut();
-    let result = if suspended {
-        plugin.unregister(shortcut)
-    } else {
-        plugin.register(shortcut)
-    };
-    result.map_err(|err| err.to_string())
+    if suspended {
+        return plugin.unregister(shortcut).map_err(|err| err.to_string());
+    }
+    if let Err(err) = plugin.register(shortcut) {
+        // Still not registered: keep it marked as suspended and report the problem, so the
+        // next settings change retries instead of dictation silently staying off.
+        active.suspended.store(true, Ordering::SeqCst);
+        let message = format!(
+            "Couldn't turn the shortcut back on ({err}). Another app may have taken it; pick another one."
+        );
+        *state.shortcut_error.lock().unwrap() = Some(message.clone());
+        crate::tray::refresh(app);
+        return Err(message);
+    }
+    Ok(())
 }
 
 /// Global shortcut handler (runs on the main thread). Forwards presses and releases of the
-/// dictation shortcut to the controller.
+/// dictation shortcut to the controller. Takes no locks: it only reads the atomic shortcut id.
 pub fn on_event(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -181,14 +190,12 @@ pub fn on_event(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         return;
     }
     let at = Instant::now();
-    let event = match event.state {
-        ShortcutState::Pressed => {
-            let language = state.settings.lock().unwrap().language;
-            Event::ShortcutPressed { language, at }
-        }
-        ShortcutState::Released => Event::ShortcutReleased { session: None, at },
-    };
-    state.controller.send(event);
+    match event.state {
+        ShortcutState::Pressed => state.controller.shortcut_pressed(at),
+        ShortcutState::Released => state
+            .controller
+            .send(Event::ShortcutReleased { session: None, at }),
+    }
 }
 
 #[cfg(test)]

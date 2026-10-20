@@ -10,7 +10,7 @@ use crate::{
     app_state::{self, AppState, events},
     history::Entry,
     permissions::{self, Permissions, PrivacyPane},
-    settings::Settings,
+    settings::{Settings, SettingsPatch},
     shortcut,
     state::StateView,
 };
@@ -42,9 +42,10 @@ pub async fn get_snapshot(app: AppHandle) -> Result<Snapshot, String> {
     })
 }
 
+/// Applies only the fields in `changes`; returns the full, saved settings.
 #[tauri::command]
-pub async fn update_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
-    app_state::update_settings(&app, settings)
+pub async fn update_settings(app: AppHandle, changes: SettingsPatch) -> Result<Settings, String> {
+    app_state::update_settings(&app, changes)
 }
 
 /// Turns the dictation shortcut off while the settings window records a new one.
@@ -89,7 +90,8 @@ pub async fn copy_history_entry(app: AppHandle, id: u64) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn clear_history(app: AppHandle) -> Result<(), String> {
-    app_state::clear_history(&app)
+    app_state::clear_history(&app);
+    Ok(())
 }
 
 /// Opens the folder with Voca's log files, for troubleshooting.

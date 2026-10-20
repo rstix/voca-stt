@@ -14,8 +14,9 @@ import type {
 
 export const api = {
   getSnapshot: () => invoke<Snapshot>("get_snapshot"),
-  updateSettings: (settings: Settings) =>
-    invoke<Settings>("update_settings", { settings }),
+  /** Sends only the changed fields; Rust applies changes one at a time. */
+  updateSettings: (changes: Partial<Settings>) =>
+    invoke<Settings>("update_settings", { changes }),
   setShortcutSuspended: (suspended: boolean) =>
     invoke<void>("set_shortcut_suspended", { suspended }),
   getPermissions: () => invoke<Permissions>("get_permissions"),

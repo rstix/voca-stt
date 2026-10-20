@@ -56,7 +56,10 @@
 | short-lived    | transcription and insertion, so the controller never blocks on them |
 
 Deadlock rule: never hold an `AppState` lock while calling a Tauri API that waits for the main
-thread (menu, tray, shortcut registration).
+thread (menu, tray, shortcut registration). The exception is `settings_update`, which keeps
+settings changes from overwriting each other; it is never taken on the main thread. UI work
+(menu rebuilds, showing the indicator) is queued on the main thread without waiting, and on a
+press the microphone starts before any UI is updated.
 
 ## Text insertion (`insert.rs`, `macos/pasteboard.rs`, `macos/keyboard.rs`)
 
@@ -70,7 +73,11 @@ thread (menu, tray, shortcut registration).
    (`changeCount`).
 
 If Accessibility isn't granted, or auto-paste is off, the text is only copied, and the indicator
-says so. Every result is saved to Recent before pasting is attempted.
+says so. Every result is saved to Recent (if enabled) before pasting is attempted.
+
+Known cost: step 2 copies every representation of what's on the clipboard. With a very large
+image copied, that adds a noticeable delay and memory spike to each dictation. It's the price of
+restoring the clipboard exactly.
 
 ## The recording indicator (`windows.rs`, `macos/window.rs`)
 

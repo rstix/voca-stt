@@ -3,7 +3,7 @@
 
 import { useState, type KeyboardEvent } from "react";
 
-import { api } from "./api";
+import { api, errorMessage } from "./api";
 import {
   acceleratorFromEvent,
   formatAccelerator,
@@ -25,10 +25,15 @@ export function ShortcutField({ value, onChange }: Props) {
     void api.setShortcutSuspended(true);
   };
 
+  const resume = () =>
+    api
+      .setShortcutSuspended(false)
+      .catch((reason: unknown) => setHint(errorMessage(reason)));
+
   const stop = () => {
     setRecording(false);
     setHint(null);
-    void api.setShortcutSuspended(false);
+    void resume();
   };
 
   const onKeyDown = async (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -51,7 +56,7 @@ export function ShortcutField({ value, onChange }: Props) {
     // Saving registers the new shortcut. Resume afterwards in every case: on failure the old
     // one comes back, and re-picking the current shortcut doesn't re-register anything.
     await onChange(accelerator);
-    void api.setShortcutSuspended(false);
+    void resume();
   };
 
   return (

@@ -64,25 +64,33 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// Shows the indicator. The work is queued on the main thread and this returns immediately, so
+/// the controller never waits on window management.
 pub fn show_overlay(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(OVERLAY) else {
-        return;
-    };
-    place_overlay(app, &window);
-    #[cfg(target_os = "macos")]
-    crate::macos::window::show_without_focus(&window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = window.show();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(OVERLAY) else {
+            return;
+        };
+        place_overlay(&handle, &window);
+        #[cfg(target_os = "macos")]
+        crate::macos::window::show_without_focus(&window);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window.show();
+    });
 }
 
 pub fn hide_overlay(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(OVERLAY) else {
-        return;
-    };
-    #[cfg(target_os = "macos")]
-    crate::macos::window::hide(&window);
-    #[cfg(not(target_os = "macos"))]
-    let _ = window.hide();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(OVERLAY) else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        crate::macos::window::hide(&window);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window.hide();
+    });
 }
 
 /// Bottom centre of the screen the mouse pointer is on, just above the Dock.

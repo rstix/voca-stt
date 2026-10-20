@@ -36,7 +36,17 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Rebuilds the icon and menu from the current state.
+///
+/// Runs on the main thread without making the caller wait, so state changes (and the microphone
+/// starting right after a press) are never held up by rebuilding the menu.
 pub fn refresh(app: &AppHandle) {
+    let handle = app.clone();
+    if let Err(err) = app.run_on_main_thread(move || rebuild(&handle)) {
+        log::warn!("Couldn't schedule a menu update: {err}");
+    }
+}
+
+fn rebuild(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
@@ -198,13 +208,19 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             .send(Event::CancelRequested);
         Ok(())
     } else if let Some(code) = id.strip_prefix("language:") {
-        match Language::ALL
+        if let Some(language) = Language::ALL
             .into_iter()
             .find(|language| language.code() == code)
         {
-            Some(language) => app_state::set_language(app, language),
-            None => Ok(()),
+            // Settings changes must not run on the main thread (this handler's thread).
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(err) = app_state::set_language(&app, language) {
+                    log::warn!("Couldn't switch language: {err}");
+                }
+            });
         }
+        Ok(())
     } else if let Some(entry_id) = id.strip_prefix("recent:").and_then(|id| id.parse().ok()) {
         app_state::copy_history_entry(app, entry_id)
     } else {

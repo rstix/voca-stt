@@ -343,7 +343,7 @@ impl Machine {
                 Err(message) => (
                     State::Error {
                         session,
-                        message: format!("Couldn't paste: {message}. The text is saved in Recent."),
+                        message: format!("Couldn't paste: {message}"),
                     },
                     vec![ClearAfter {
                         session,
@@ -755,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn paste_failure_points_to_recent() {
+    fn paste_failure_shows_an_error() {
         let t0 = Instant::now();
         let mut machine = finalizing(t0);
         machine.handle(Event::TranscriptReady {
@@ -767,7 +767,7 @@ mod tests {
             result: Err("no focus".into()),
         });
         match machine.state() {
-            State::Error { message, .. } => assert!(message.contains("Recent")),
+            State::Error { message, .. } => assert_eq!(message, "Couldn't paste: no focus"),
             other => panic!("expected error state, got {other:?}"),
         }
     }

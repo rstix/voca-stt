@@ -31,7 +31,16 @@ const TICK: Duration = Duration::from_millis(50);
 
 #[derive(Clone)]
 pub struct Controller {
-    sender: mpsc::Sender<Event>,
+    sender: mpsc::Sender<Message>,
+}
+
+enum Message {
+    Event(Event),
+    /// The shortcut went down. Sent from the main thread, which must not take locks, so the
+    /// dictation language is looked up here on the controller thread instead.
+    ShortcutPressed {
+        at: Instant,
+    },
 }
 
 impl Controller {
@@ -42,6 +51,7 @@ impl Controller {
             machine: Machine::default(),
             sender: sender.clone(),
             recorder: None,
+            remembered: false,
             level: Arc::new(AtomicU32::new(0)),
             clear_at: None,
             watchdog: None,
@@ -55,7 +65,15 @@ impl Controller {
     }
 
     pub fn send(&self, event: Event) {
-        if self.sender.send(event).is_err() {
+        self.post(Message::Event(event));
+    }
+
+    pub fn shortcut_pressed(&self, at: Instant) {
+        self.post(Message::ShortcutPressed { at });
+    }
+
+    fn post(&self, message: Message) {
+        if self.sender.send(message).is_err() {
             log::error!("Dictation controller has stopped");
         }
     }
@@ -65,8 +83,10 @@ struct Worker {
     app: AppHandle,
     machine: Machine,
     /// For background work to report back on.
-    sender: mpsc::Sender<Event>,
+    sender: mpsc::Sender<Message>,
     recorder: Option<(SessionId, Recorder)>,
+    /// Whether the dictation being inserted was saved to Recent.
+    remembered: bool,
     level: Arc<AtomicU32>,
     /// When to send `DisplayElapsed` for the result currently on screen.
     clear_at: Option<(SessionId, Instant)>,
@@ -75,21 +95,26 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, receiver: mpsc::Receiver<Event>) {
+    fn run(mut self, receiver: mpsc::Receiver<Message>) {
         loop {
-            let event = match self.wait_time() {
+            let message = match self.wait_time() {
                 None => match receiver.recv() {
-                    Ok(event) => Some(event),
+                    Ok(message) => Some(message),
                     Err(_) => return,
                 },
                 Some(timeout) => match receiver.recv_timeout(timeout) {
-                    Ok(event) => Some(event),
+                    Ok(message) => Some(message),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
             };
-            if let Some(event) = event {
-                self.dispatch(event);
+            match message {
+                Some(Message::Event(event)) => self.dispatch(event),
+                Some(Message::ShortcutPressed { at }) => {
+                    let language = app_state::language(&self.app);
+                    self.dispatch(Event::ShortcutPressed { language, at });
+                }
+                None => {}
             }
             self.tick();
         }
@@ -155,10 +180,11 @@ impl Worker {
         while let Some(event) = queue.pop_front() {
             log::debug!("Event: {}", event.name());
             let effects = self.machine.handle(event);
-            self.publish();
+            // Effects first: on a press, the microphone starts before any UI work.
             for effect in effects {
                 self.execute(effect, &mut queue);
             }
+            self.publish();
         }
     }
 
@@ -216,12 +242,15 @@ impl Worker {
                         Ok(text) => Event::TranscriptReady { session, text },
                         Err(message) => Event::TranscriptFailed { session, message },
                     };
-                    let _ = sender.send(event);
+                    let _ = sender.send(Message::Event(event));
                 });
             }
-            Effect::Remember { text, language } => app_state::remember(&self.app, text, language),
+            Effect::Remember { text, language } => {
+                self.remembered = app_state::remember(&self.app, text, language);
+            }
             Effect::Insert { session, text } => {
                 let options = app_state::insert_options(&self.app);
+                let remembered = self.remembered;
                 let sender = self.sender.clone();
                 thread::spawn(move || {
                     let result = insert::insert_text(&text, options);
@@ -229,7 +258,15 @@ impl Worker {
                         Ok(outcome) => log::info!("Dictation {session} inserted: {outcome:?}"),
                         Err(err) => log::warn!("Dictation {session} could not be inserted: {err}"),
                     }
-                    let _ = sender.send(Event::InsertFinished { session, result });
+                    // Only promise a backup that exists.
+                    let result = result.map_err(|err| {
+                        if remembered {
+                            format!("{err}. The text is saved in Recent.")
+                        } else {
+                            err
+                        }
+                    });
+                    let _ = sender.send(Message::Event(Event::InsertFinished { session, result }));
                 });
             }
             Effect::ClearAfter { session, delay } => {
@@ -250,9 +287,13 @@ impl Worker {
         self.level.store(0, Ordering::Relaxed);
         let sender = self.sender.clone();
         let on_error: ErrorHandler = Arc::new(move |message| {
-            let _ = sender.send(Event::AudioFailed { session, message });
+            let _ = sender.send(Message::Event(Event::AudioFailed { session, message }));
         });
-        let recorder = Recorder::start(self.level.clone(), on_error);
+        let pressed_at = match *self.machine.state() {
+            State::Recording { started_at, .. } => started_at,
+            _ => Instant::now(),
+        };
+        let recorder = Recorder::start(self.level.clone(), on_error, pressed_at);
         if let Some((_, previous)) = self.recorder.replace((session, recorder)) {
             let _ = previous.stop();
         }

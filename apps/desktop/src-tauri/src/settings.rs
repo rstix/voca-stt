@@ -68,6 +68,30 @@ impl Settings {
     }
 }
 
+/// A change to some settings. The UI and the menu send only what changed, so two quick edits
+/// (or a menu click during a UI edit) can't overwrite each other with stale values.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SettingsPatch {
+    pub shortcut: Option<String>,
+    pub language: Option<Language>,
+    pub auto_paste: Option<bool>,
+    pub restore_clipboard: Option<bool>,
+    pub keep_history: Option<bool>,
+}
+
+impl SettingsPatch {
+    pub fn apply_to(self, settings: &Settings) -> Settings {
+        Settings {
+            shortcut: self.shortcut.unwrap_or_else(|| settings.shortcut.clone()),
+            language: self.language.unwrap_or(settings.language),
+            auto_paste: self.auto_paste.unwrap_or(settings.auto_paste),
+            restore_clipboard: self.restore_clipboard.unwrap_or(settings.restore_clipboard),
+            keep_history: self.keep_history.unwrap_or(settings.keep_history),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +109,19 @@ mod tests {
         let json = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(json["restoreClipboard"], true);
         assert_eq!(json["language"], "en");
+    }
+
+    #[test]
+    fn patches_only_change_what_they_name() {
+        let patch: SettingsPatch = serde_json::from_str(r#"{ "autoPaste": false }"#).unwrap();
+        let current = Settings {
+            language: Language::Cs,
+            ..Settings::default()
+        };
+        let updated = patch.apply_to(&current);
+        assert!(!updated.auto_paste);
+        assert_eq!(updated.language, Language::Cs);
+        assert_eq!(updated.shortcut, current.shortcut);
     }
 
     #[test]

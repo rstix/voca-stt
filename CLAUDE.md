@@ -25,7 +25,11 @@ Milestone status lives in `README.md` (Roadmap). Architecture and decisions are 
   `cfg`-gated wrappers so the crate still compiles (and its tests run) on Linux.
 - Never hold an `AppState` mutex while calling a Tauri API that waits for the main thread (menus,
   tray, global-shortcut registration). The shortcut handler runs on the main thread and only
-  reads an atomic.
+  reads an atomic. The one exception is `settings_update`, which serializes settings changes, so
+  `app_state::update_settings` must never be called on the main thread (menu actions spawn a
+  thread for it).
+- Menu refreshes and indicator show/hide are queued on the main thread without waiting, so the
+  controller (and the microphone start) is never held up by UI work.
 - The recording indicator must never take keyboard focus. It is a non-focusable window shown with
   `orderFrontRegardless` (`src/macos/window.rs`). Otherwise ⌘V would paste into Voca itself.
 - `src/types.ts` mirrors the Rust serde types (camelCase). Keep the two in sync.

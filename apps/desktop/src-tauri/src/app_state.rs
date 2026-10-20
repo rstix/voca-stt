@@ -3,6 +3,8 @@
 //!
 //! Locks are only held briefly to copy data in or out, never while calling Tauri APIs that wait
 //! for the main thread, so menu clicks and shortcut events can't deadlock against the controller.
+//! The one exception is `settings_update`, which serializes whole settings changes (including
+//! registering a new shortcut); the main thread never takes it.
 
 use std::{
     path::PathBuf,
@@ -16,7 +18,7 @@ use crate::{
     controller::Controller,
     history::{Entry, History},
     insert::{self, InsertOptions},
-    settings::{Language, Settings},
+    settings::{Language, Settings, SettingsPatch},
     shortcut::{self, ActiveShortcut},
     state::StateView,
     storage, tray,
@@ -39,6 +41,8 @@ pub struct Paths {
 
 pub struct AppState {
     pub settings: Mutex<Settings>,
+    /// Held for a whole settings change, so concurrent changes apply one after another.
+    settings_update: Mutex<()>,
     pub history: Mutex<History>,
     pub status: Mutex<StateView>,
     pub shortcut: ActiveShortcut,
@@ -52,6 +56,7 @@ impl AppState {
     pub fn new(settings: Settings, history: History, controller: Controller, paths: Paths) -> Self {
         AppState {
             settings: Mutex::new(settings),
+            settings_update: Mutex::new(()),
             history: Mutex::new(history),
             status: Mutex::new(StateView::Idle),
             shortcut: ActiveShortcut::default(),
@@ -62,33 +67,45 @@ impl AppState {
     }
 }
 
-/// Applies new settings from the UI or the menu: validates them, switches the shortcut if it
+/// Applies a settings change from the UI or the menu: validates it, switches the shortcut if it
 /// changed, saves, and updates every window and the menu.
-pub fn update_settings(app: &AppHandle, new: Settings) -> Result<Settings, String> {
-    new.validate()?;
+///
+/// Don't call this on the main thread: registering a new shortcut waits for the main thread.
+pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
     let state = app.state::<AppState>();
+    let _one_at_a_time = state.settings_update.lock().unwrap();
     let old = state.settings.lock().unwrap().clone();
-    let shortcut_broken = state.shortcut_error.lock().unwrap().is_some();
+    let new = patch.apply_to(&old);
+    new.validate()?;
 
+    let shortcut_broken = state.shortcut_error.lock().unwrap().is_some();
     if new.shortcut != old.shortcut || shortcut_broken {
         shortcut::activate(app, &new.shortcut)?;
         *state.shortcut_error.lock().unwrap() = None;
     }
-    if old.keep_history && !new.keep_history {
-        clear_history(app)?;
-    }
+    // Store the new settings before clearing history, so a dictation finishing right now
+    // already sees "keep history" off (see `remember`).
     *state.settings.lock().unwrap() = new.clone();
-    storage::write_json(&state.paths.settings, &new)?;
+    if old.keep_history && !new.keep_history {
+        clear_history(app);
+    }
+    let saved = storage::write_json(&state.paths.settings, &new);
 
     let _ = app.emit(events::SETTINGS, &new);
     tray::refresh(app);
-    Ok(new)
+    saved.map(|()| new)
 }
 
 pub fn set_language(app: &AppHandle, language: Language) -> Result<(), String> {
-    let mut settings = app.state::<AppState>().settings.lock().unwrap().clone();
-    settings.language = language;
-    update_settings(app, settings).map(|_| ())
+    let patch = SettingsPatch {
+        language: Some(language),
+        ..SettingsPatch::default()
+    };
+    update_settings(app, patch).map(|_| ())
+}
+
+pub fn language(app: &AppHandle) -> Language {
+    app.state::<AppState>().settings.lock().unwrap().language
 }
 
 pub fn insert_options(app: &AppHandle) -> InsertOptions {
@@ -106,28 +123,38 @@ pub fn set_status(app: &AppHandle, status: StateView) {
     tray::refresh(app);
 }
 
-/// Saves a finished dictation to Recent (if the user keeps history).
-pub fn remember(app: &AppHandle, text: String, language: Language) {
+/// Saves a finished dictation to Recent. Returns `false` if the user doesn't keep history.
+///
+/// The setting is checked, and the file written, while holding the history lock. Clearing takes
+/// the same lock, so a dictation finishing while history is being turned off can't write its
+/// text back to disk afterwards, and two writes never overlap.
+pub fn remember(app: &AppHandle, text: String, language: Language) -> bool {
     let state = app.state::<AppState>();
-    if !state.settings.lock().unwrap().keep_history {
-        return;
-    }
     let created_at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64);
     let entries = {
         let mut history = state.history.lock().unwrap();
+        if !state.settings.lock().unwrap().keep_history {
+            return false;
+        }
         history.add(text, language, created_at_ms);
-        history.entries().to_vec()
+        let entries = history.entries().to_vec();
+        write_history_file(&state, &entries);
+        entries
     };
-    save_history(app, entries);
+    announce_history(app, &entries);
+    true
 }
 
-pub fn clear_history(app: &AppHandle) -> Result<(), String> {
+pub fn clear_history(app: &AppHandle) {
     let state = app.state::<AppState>();
-    state.history.lock().unwrap().clear();
-    save_history(app, Vec::new());
-    Ok(())
+    {
+        let mut history = state.history.lock().unwrap();
+        history.clear();
+        write_history_file(&state, &[]);
+    }
+    announce_history(app, &[]);
 }
 
 pub fn copy_history_entry(app: &AppHandle, id: u64) -> Result<(), String> {
@@ -142,11 +169,14 @@ pub fn copy_history_entry(app: &AppHandle, id: u64) -> Result<(), String> {
     insert::copy_text(&text)
 }
 
-fn save_history(app: &AppHandle, entries: Vec<Entry>) {
-    let state = app.state::<AppState>();
+/// Call while holding the history lock.
+fn write_history_file(state: &AppState, entries: &[Entry]) {
     if let Err(err) = storage::write_json(&state.paths.history, &entries) {
         log::warn!("Couldn't save recent dictations: {err}");
     }
-    let _ = app.emit(events::HISTORY, &entries);
+}
+
+fn announce_history(app: &AppHandle, entries: &[Entry]) {
+    let _ = app.emit(events::HISTORY, entries);
     tray::refresh(app);
 }

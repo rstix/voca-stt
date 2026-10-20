@@ -76,17 +76,12 @@ export function Settings() {
   const { settings, permissions, history, status } = snapshot;
   const isMac = snapshot.platform === "macos";
 
+  // The saved settings arrive through the "voca://settings" event, in the order Rust applied
+  // them, so the command's own reply isn't used (replies can arrive out of order).
   const save = async (changes: Partial<SettingsData>): Promise<boolean> => {
     try {
-      const saved = await api.updateSettings({ ...settings, ...changes });
-      setSnapshot(
-        (current) =>
-          current && {
-            ...current,
-            settings: saved,
-            shortcutError: changes.shortcut ? null : current.shortcutError,
-          },
-      );
+      await api.updateSettings(changes);
+      if (changes.shortcut) patch({ shortcutError: null });
       setError(null);
       return true;
     } catch (reason) {

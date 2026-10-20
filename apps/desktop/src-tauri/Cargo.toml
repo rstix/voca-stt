@@ -33,5 +33,6 @@ block2 = "0.6"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# No `panic = "abort"`: a crash in a worker thread (audio, paste) should end that dictation with
+# an error, not take down the whole menu-bar app.
 strip = true
