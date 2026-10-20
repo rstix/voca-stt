@@ -6,12 +6,12 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU32, Ordering},
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use cpal::{
@@ -61,10 +61,11 @@ impl Recorder {
     /// level (RMS as `f32` bits) for the recording indicator.
     pub fn start(level: Arc<AtomicU32>, on_error: ErrorHandler) -> Recorder {
         let (stop, stopped) = mpsc::channel();
+        let requested_at = Instant::now();
         let thread = thread::Builder::new()
             .name("voca-audio".into())
             .spawn(move || {
-                let result = capture(stopped, level, on_error.clone());
+                let result = capture(stopped, level, on_error.clone(), requested_at);
                 if let Err(message) = &result {
                     on_error(message.clone());
                 }
@@ -87,6 +88,7 @@ fn capture(
     stopped: mpsc::Receiver<()>,
     level: Arc<AtomicU32>,
     on_error: ErrorHandler,
+    requested_at: Instant,
 ) -> Result<AudioClip, String> {
     let device = cpal::default_host()
         .default_input_device()
@@ -98,12 +100,14 @@ fn capture(
     let samples = Arc::new(Mutex::new(Vec::with_capacity(
         config.sample_rate as usize * 30,
     )));
+    let first_audio = Arc::new(OnceLock::new());
     let input = Input {
         channels: usize::from(config.channels.max(1)),
         // Recording stops at MAX_RECORDING anyway; this just bounds memory if it doesn't.
         max_samples: config.sample_rate as usize * (MAX_RECORDING.as_secs() as usize + 10),
         samples: samples.clone(),
         level,
+        first_audio: first_audio.clone(),
     };
 
     let stream = match supported.sample_format() {
@@ -128,6 +132,16 @@ fn capture(
     let _ = stopped.recv();
     drop(stream);
 
+    // How long the device took to deliver sound: anything said before then is lost. Bluetooth
+    // headsets are usually the slow ones.
+    match first_audio.get() {
+        Some(at) => log::info!(
+            "Microphone delivered audio {} ms after the shortcut",
+            at.duration_since(requested_at).as_millis()
+        ),
+        None => log::warn!("Microphone delivered no audio before the recording stopped"),
+    }
+
     let mut samples = samples.lock().unwrap_or_else(|poison| poison.into_inner());
     let samples = std::mem::take(&mut *samples);
     Ok(AudioClip {
@@ -142,6 +156,8 @@ struct Input {
     max_samples: usize,
     samples: Arc<Mutex<Vec<f32>>>,
     level: Arc<AtomicU32>,
+    /// When the first audio arrived from the device.
+    first_audio: Arc<OnceLock<Instant>>,
 }
 
 fn build_stream<T>(
@@ -159,11 +175,13 @@ where
         max_samples,
         samples,
         level,
+        first_audio,
     } = input;
     device
         .build_input_stream(
             config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
+                first_audio.get_or_init(Instant::now);
                 let mut buffer = samples.lock().unwrap_or_else(|poison| poison.into_inner());
                 let mut sum_of_squares = 0.0_f32;
                 let mut frames = 0_usize;

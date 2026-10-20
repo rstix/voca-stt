@@ -4,8 +4,11 @@ Milestone 1 pastes a placeholder instead of real text, e.g.
 `[Voca test · EN · 3.2 s · peak -18 dBFS]`. The duration and loudness show that the shortcut, the
 microphone and the paste all worked.
 
-None of the steps below have been run on a Mac yet. The code compiles for macOS and the logic is
-unit-tested, but these are exactly the parts that need a real machine.
+**First run (20 Oct 2026, CI build):** sections 2 and 3 passed for the shortcut, microphone,
+pasting in Slack, VS Code and Chrome, clipboard restore and the indicator. Still to
+check: full-screen apps, other Spaces, multiple displays, the language switch, Bluetooth
+microphones, and everything in section 4. The log line "Microphone delivered audio N ms after
+the shortcut" shows how much of the start of a recording is lost.
 
 ## 1. Get the app
 

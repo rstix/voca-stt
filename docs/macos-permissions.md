@@ -57,8 +57,9 @@ macOS remembers permissions per **code signature**:
 
 1. Download `Voca-macos-unsigned` from the CI run and unzip it twice (GitHub zips the zip).
 2. Move `Voca.app` to `/Applications`.
-3. Remove the download quarantine flag: `xattr -dr com.apple.quarantine /Applications/Voca.app`
-   (or try to open it, then System Settings → Privacy & Security → "Open Anyway").
+3. Remove the download quarantine flag: `xattr -dr com.apple.quarantine /Applications/Voca.app`.
+   Without this step macOS says **"“Voca” is damaged and can't be opened"**. The app isn't
+   damaged: that's how macOS treats a downloaded app that isn't signed with a Developer ID.
 
 ## Sharing with friends (later)
 

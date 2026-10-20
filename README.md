@@ -8,8 +8,11 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 > line like `[Voca test · EN · 3.2 s · peak -18 dBFS]` instead of your words. Real speech-to-text
 > (Deepgram, through a small server) is Milestone 2.
 >
-> The macOS code compiles but **has not been run on a Mac yet**. Start with
-> [Testing on a Mac](docs/testing-on-mac.md).
+> **Tested on a Mac (20 Oct 2026, CI build):** the shortcut, microphone permission and recording,
+> pasting at the cursor in Slack, VS Code and Chrome without stealing focus, clipboard restore,
+> and the recording indicator all work. Not checked yet: whether first words get cut off (easy
+> to judge with real transcription), full-screen apps, other Spaces, multiple displays,
+> Bluetooth microphones and the failure paths. See [Testing on a Mac](docs/testing-on-mac.md).
 
 ## How it works
 
