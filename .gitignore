@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+*.log
+.DS_Store
+
+# Secrets. Commit only the .example templates.
+.env
+.env.*
+!.env.example
+
+# Zipped app bundles from local builds
+*.zip
