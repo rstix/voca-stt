@@ -1,8 +1,10 @@
 //! Turns a recording into text by sending it to the Voca server (`services/api`).
 //!
 //! The recording is downsampled to 16 kHz, encoded as WAV and uploaded with the person's access
-//! token. Network hiccups and "try again" answers are retried once (the audio is still in
-//! memory). Every failure comes back as a message for the person dictating.
+//! token. A failed connection, or a server answer marked "retryable", is retried once (the
+//! audio is still in memory). Nothing else is retried: after a timeout or a dropped answer the
+//! server may already have transcribed (and billed) the recording. Every failure comes back as a
+//! message for the person dictating.
 
 use std::{
     sync::OnceLock,
@@ -10,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use reqwest::{
     StatusCode,
     blocking::{Client, Response},
@@ -17,11 +20,18 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{audio::AudioClip, settings::Language, wav};
+use crate::{
+    audio::AudioClip,
+    settings::{self, Language},
+    wav,
+};
 
-/// Recordings quieter than this are treated as silence and never uploaded. Silence usually means
-/// the microphone permission is missing: macOS then delivers silence instead of an error.
+/// Recordings quieter than this are treated as silence and never uploaded. Even a quiet room is
+/// louder than this, so it means the microphone delivered nothing: usually a missing permission
+/// (macOS then delivers silence instead of an error) or a muted input.
 const SILENCE_DBFS: f32 = -60.0;
+const SILENCE_MESSAGE: &str = "Didn't hear anything. If you spoke, check the microphone input \
+     in System Settings → Sound, and Voca's microphone permission.";
 const RETRY_DELAY: Duration = Duration::from_millis(600);
 
 /// Where to send recordings, and the person's access token.
@@ -43,11 +53,13 @@ pub struct Account {
 pub fn transcribe(clip: &AudioClip, language: Language, server: &Server) -> Result<String, String> {
     if clip.peak_dbfs() < SILENCE_DBFS {
         log::info!("Recording is silent; not uploading");
-        return Ok(String::new());
+        return Err(SILENCE_MESSAGE.to_string());
     }
     let token = token(server)?;
+    settings::validate_server_url(&server.url)?;
     let samples = wav::resample(&clip.samples, clip.sample_rate, wav::UPLOAD_RATE);
-    let audio = wav::encode(&samples, wav::UPLOAD_RATE);
+    // `Bytes` is shared, so a retry doesn't copy the recording.
+    let audio = Bytes::from(wav::encode(&samples, wav::UPLOAD_RATE));
     let url = format!(
         "{}/v1/transcriptions?language={}",
         server.url,
@@ -80,6 +92,7 @@ pub fn transcribe(clip: &AudioClip, language: Language, server: &Server) -> Resu
 /// Checks the server address and token, for the "Test connection" button.
 pub fn check_connection(server: &Server) -> Result<Account, String> {
     let token = token(server)?;
+    settings::validate_server_url(&server.url)?;
     let response = client()
         .map_err(|failure| failure.message)?
         .get(format!("{}/v1/me", server.url))
@@ -162,15 +175,17 @@ fn with_one_retry<T>(mut attempt: impl FnMut() -> Result<T, Failure>) -> Result<
     }
 }
 
+/// Only a failed connection is retried: the request never reached the server. After a timeout
+/// or another failure the server may be transcribing it already.
 fn network_failure(err: &reqwest::Error, server_url: &str) -> Failure {
-    if err.is_timeout() {
-        Failure::retryable("The Voca server took too long to answer. Try again.")
-    } else if err.is_connect() {
+    if err.is_connect() {
         Failure::retryable(format!(
             "Can't reach the Voca server at {server_url}. Is it running?"
         ))
+    } else if err.is_timeout() {
+        Failure::fatal("The Voca server took too long to answer. Try again.")
     } else {
-        Failure::retryable(format!("Network problem talking to the Voca server: {err}"))
+        Failure::fatal(format!("Network problem talking to the Voca server: {err}"))
     }
 }
 
@@ -178,7 +193,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(response: Response) -> Result<T, Fail
     let status = response.status();
     let body = response
         .bytes()
-        .map_err(|_| Failure::retryable("The connection to the Voca server dropped. Try again."))?;
+        .map_err(|_| Failure::fatal("The connection to the Voca server dropped. Try again."))?;
     if status.is_success() {
         return serde_json::from_slice(&body)
             .map_err(|_| Failure::fatal("The Voca server sent an unexpected answer."));
@@ -197,7 +212,12 @@ fn read_json<T: for<'de> Deserialize<'de>>(response: Response) -> Result<T, Fail
         StatusCode::NOT_FOUND => Failure::fatal(
             "That address doesn't look like a Voca server. Check the server address in Settings.",
         ),
-        status if status.is_server_error() => Failure::retryable(format!(
+        // "Unavailable" (e.g. a host still starting the server) means the request wasn't
+        // handled. After other server errors it may have been, so they aren't retried.
+        StatusCode::SERVICE_UNAVAILABLE => Failure::retryable(format!(
+            "The Voca server is unavailable ({status}). Try again in a moment."
+        )),
+        status if status.is_server_error() => Failure::fatal(format!(
             "The Voca server had a problem ({status}). Try again."
         )),
         status => Failure::fatal(format!("The Voca server refused the request ({status}).")),
@@ -349,7 +369,54 @@ mod tests {
             sample_rate: 16_000,
         };
         let nowhere = server("http://127.0.0.1:9".into());
-        assert_eq!(transcribe(&silence, Language::En, &nowhere).unwrap(), "");
+        let error = transcribe(&silence, Language::En, &nowhere).unwrap_err();
+        assert!(error.contains("check the microphone"));
+    }
+
+    #[test]
+    fn does_not_retry_after_a_timeout_or_a_server_error() {
+        // A 500 without a Voca error body: the server may have transcribed the recording.
+        let (url, received) = stub_server(vec![(500, "oops"), (200, r#"{"text":"Hello."}"#)]);
+        let error = transcribe(&speech(), Language::En, &server(url)).unwrap_err();
+        assert!(error.contains("had a problem"));
+        assert_eq!(received.try_iter().count(), 1);
+
+        // A server that accepts the upload but never answers.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let failure = Client::builder()
+            .timeout(Duration::from_millis(300))
+            .build()
+            .unwrap()
+            .get(format!("http://{address}/"))
+            .send()
+            .unwrap_err();
+        let failure = network_failure(&failure, "x");
+        assert!(!failure.retryable);
+        assert!(failure.message.contains("took too long"));
+        drop(listener);
+    }
+
+    #[test]
+    fn retries_when_the_server_is_unavailable() {
+        let (url, received) = stub_server(vec![
+            (503, "Service Unavailable"),
+            (200, r#"{"text":"Hello."}"#),
+        ]);
+        assert_eq!(
+            transcribe(&speech(), Language::En, &server(url)).unwrap(),
+            "Hello."
+        );
+        assert_eq!(received.iter().take(2).count(), 2);
+    }
+
+    #[test]
+    fn never_sends_the_token_over_plain_http_to_another_machine() {
+        let remote = server("http://example.com".into());
+        let error = transcribe(&speech(), Language::En, &remote).unwrap_err();
+        assert!(error.contains("https://"));
+        let error = check_connection(&remote).unwrap_err();
+        assert!(error.contains("https://"));
     }
 
     #[test]

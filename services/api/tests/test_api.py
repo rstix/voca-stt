@@ -1,4 +1,5 @@
 import logging
+import struct
 
 from fastapi.testclient import TestClient
 
@@ -118,14 +119,24 @@ def test_rejects_recordings_longer_than_five_minutes(client: TestClient):
 
 
 def test_daily_limit_blocks_further_dictation():
-    settings = make_settings(daily_limit_minutes=0.02)  # 1.2 seconds
+    settings = make_settings(daily_limit_minutes=0.05)  # 3 seconds
     with TestClient(create_app(settings, FakeProvider())) as client:
         assert post_recording(client, make_wav(2.0)).status_code == 200
-        blocked = post_recording(client, make_wav(1.0))
-        assert blocked.status_code == 429
-        assert blocked.json()["error"] == {
+        # One second is left, so a two-second recording doesn't fit.
+        too_long = post_recording(client, make_wav(2.0))
+        assert too_long.status_code == 429
+        assert too_long.json()["error"] == {
             "code": "daily_limit",
-            "message": "You've used today's 0.02 minutes of dictation. "
+            "message": "That recording is longer than the 0.0 minutes of dictation you have "
+            "left today. The limit resets at midnight UTC.",
+            "retryable": False,
+        }
+        assert post_recording(client, make_wav(1.0)).status_code == 200
+        used_up = post_recording(client, make_wav(0.5))
+        assert used_up.status_code == 429
+        assert used_up.json()["error"] == {
+            "code": "daily_limit",
+            "message": "You've used today's 0.05 minutes of dictation. "
             "The limit resets at midnight UTC.",
             "retryable": False,
         }
@@ -138,6 +149,17 @@ def test_daily_limit_blocks_further_dictation():
         assert other.status_code == 200
 
 
+def test_usage_is_billed_on_the_audio_sent_not_the_header():
+    audio = bytearray(make_wav(6.0))
+    # Make the WAV header claim one second of audio in front of six.
+    audio[40:44] = struct.pack("<I", 16_000 * 2)
+    provider = RecordingProvider()
+    with TestClient(create_app(make_settings(), provider)) as client:
+        assert post_recording(client, bytes(audio)).status_code == 200
+        assert provider.calls[0]["seconds"] == 6.0
+        assert client.get("/v1/me", headers=auth()).json()["minutesUsedToday"] == 0.1
+
+
 def test_requests_per_minute_limit():
     settings = make_settings(requests_per_minute=1)
     with TestClient(create_app(settings, FakeProvider())) as client:
@@ -145,7 +167,8 @@ def test_requests_per_minute_limit():
         limited = post_recording(client, make_wav(1.0))
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "rate_limited"
-        assert limited.json()["error"]["retryable"] is True
+        # Retrying right away would only hit the limit again.
+        assert limited.json()["error"]["retryable"] is False
 
 
 def test_provider_errors_are_passed_on_with_their_message():

@@ -97,6 +97,7 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | ---- | -------- |
 | Dictate an English sentence | Your words, punctuated and capitalized, within about a second of releasing. |
 | Hold the shortcut ~2 s without speaking | Pill: "Didn't catch anything"; nothing is pasted. |
+| System Settings → Sound → Input: drag the input volume to zero, dictate | Pill: "Didn't hear anything. If you spoke, check the microphone input…"; nothing is uploaded. Set the volume back. |
 | Dictate in Czech (language: Čeština) | Czech text with diacritics. Note the quality, and whether English words mixed in come out right. |
 | Start speaking the moment you press | Note whether the first word is missing. The log line "Microphone delivered audio N ms after the shortcut" says how long the mic took. |
 | Long dictation (1–2 minutes) | Works; "Transcribing…" lasts a few seconds. |

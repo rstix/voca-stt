@@ -95,22 +95,24 @@ def test_maps_deepgram_errors(status, body, expected_status, retryable, message_
     assert "dg-secret" not in error.message
 
 
-def test_unexpected_answer_shape_is_a_retryable_error():
+def test_unexpected_answer_shape_is_not_retryable():
     error = provider_error(200, {"results": "nope"})
-    assert (error.status, error.retryable) == (502, True)
+    assert (error.status, error.retryable) == (502, False)
 
 
-def test_timeouts_and_connection_failures_are_retryable():
+def test_only_connection_failures_are_retryable():
+    # After a timeout Deepgram may still be working on (and billing) the request, so it isn't
+    # sent again. A refused connection never reached Deepgram, so retrying is safe.
     def timeout(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow", request=request)
 
     def refused(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    for handler, status in ((timeout, 504), (refused, 503)):
+    for handler, status, retryable in ((timeout, 504, False), (refused, 503, True)):
         with pytest.raises(ProviderError) as caught:
             transcribe(provider_with(handler))
-        assert (caught.value.status, caught.value.retryable) == (status, True)
+        assert (caught.value.status, caught.value.retryable) == (status, retryable)
 
 
 def test_error_details_are_logged_without_the_key(caplog):

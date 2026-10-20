@@ -100,20 +100,21 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
         content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
         if content_type not in WAV_TYPES:
             raise ApiError(415, "unsupported_media_type", "Send the recording as audio/wav.")
-        limiter.check(user)
+        limiter.admit(user)
         audio = await _read_body(request, settings.max_upload_bytes)
         seconds = wav_duration(audio)
         if seconds < MIN_SECONDS:
             return TranscriptionResponse(text="", language=language, duration_seconds=seconds)
 
+        reservation = limiter.reserve(user, seconds)
         started = time.monotonic()
         try:
             transcript = await provider.transcribe(audio, language=language, seconds=seconds)
         except ProviderError as error:
+            reservation.release()
             raise ApiError(
                 error.status, "provider_error", error.message, retryable=error.retryable
             ) from error
-        limiter.record(user, seconds)
         log.info(
             "Transcribed %.1f s of %s audio for %s in %d ms",
             seconds,

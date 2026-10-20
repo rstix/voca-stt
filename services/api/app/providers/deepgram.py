@@ -39,8 +39,9 @@ class DeepgramProvider:
                 self._url, params=params, headers=headers, content=audio
             )
         except httpx.TimeoutException as error:
+            # Deepgram may still have processed (and billed) it: don't retry automatically.
             raise ProviderError(
-                "Deepgram took too long to answer. Try again.", status=504, retryable=True
+                "Deepgram took too long to answer. Try again.", status=504, retryable=False
             ) from error
         except httpx.HTTPError as error:
             log.warning("Deepgram request failed: %s", type(error).__name__)
@@ -64,7 +65,7 @@ def _transcript_text(response: httpx.Response) -> str:
     except (ValueError, KeyError, IndexError, TypeError) as error:
         log.error("Unexpected Deepgram response shape (request %s)", _request_id(response))
         raise ProviderError(
-            "Deepgram sent an unexpected answer. Try again.", status=502, retryable=True
+            "Deepgram sent an unexpected answer. Try again.", status=502, retryable=False
         ) from error
 
 

@@ -1,7 +1,7 @@
 // Where recordings go: the Voca server address and the person's access token. The token is
 // write-only here: Rust stores it and only ever reports whether one is set.
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "./api";
 import type { Account } from "./types";
@@ -11,6 +11,12 @@ interface Props {
   hasAccessToken: boolean;
   onSaveServerUrl: (serverUrl: string) => Promise<boolean>;
   onAccessTokenChange: (hasAccessToken: boolean) => void;
+}
+
+/** An address being edited, and the saved address it started from. */
+interface Draft {
+  text: string;
+  base: string;
 }
 
 type Check =
@@ -25,15 +31,33 @@ export function TranscriptionSettings({
   onSaveServerUrl,
   onAccessTokenChange,
 }: Props) {
-  const [url, setUrl] = useState(serverUrl);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
   const [token, setToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [check, setCheck] = useState<Check>({ state: "idle" });
 
-  const saveUrl = async () => {
-    if (url.trim() === serverUrl) return;
+  // An edit is dropped once the saved address changes (it was saved, or changed elsewhere).
+  const editing = draft !== null && draft.base === serverUrl ? draft : null;
+  const url = editing?.text ?? serverUrl;
+
+  // Saves an edited address. Resolves to false if it was refused (Settings shows why; the
+  // edit stays so it can be fixed). Test connection waits for this, so it never checks an
+  // old address.
+  const saveUrl = (): Promise<boolean> => {
+    if (saving.current) return saving.current;
+    if (!editing) return Promise.resolve(true);
+    // Same clean-up as Rust's normalize_server_url.
+    const value = editing.text.trim().replace(/\/+$/, "");
+    if (value === serverUrl) {
+      setDraft(null);
+      return Promise.resolve(true);
+    }
     setCheck({ state: "idle" });
-    if (!(await onSaveServerUrl(url.trim()))) setUrl(serverUrl);
+    saving.current = onSaveServerUrl(value).finally(() => {
+      saving.current = null;
+    });
+    return saving.current;
   };
 
   const saveToken = async (event: FormEvent) => {
@@ -49,12 +73,21 @@ export function TranscriptionSettings({
   };
 
   const removeToken = async () => {
-    onAccessTokenChange(await api.setAccessToken(""));
-    setCheck({ state: "idle" });
+    try {
+      onAccessTokenChange(await api.setAccessToken(""));
+      setTokenError(null);
+      setCheck({ state: "idle" });
+    } catch (reason) {
+      setTokenError(errorMessage(reason));
+    }
   };
 
   const testConnection = async () => {
     setCheck({ state: "checking" });
+    if (!(await saveUrl())) {
+      setCheck({ state: "idle" });
+      return;
+    }
     try {
       setCheck({ state: "ok", account: await api.testConnection() });
     } catch (reason) {
@@ -78,7 +111,9 @@ export function TranscriptionSettings({
             type="url"
             value={url}
             spellCheck={false}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) =>
+              setDraft({ text: event.target.value, base: serverUrl })
+            }
             onBlur={() => void saveUrl()}
             onKeyDown={(event) => {
               if (event.key === "Enter") void saveUrl();

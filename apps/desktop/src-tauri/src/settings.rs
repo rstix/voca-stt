@@ -67,14 +67,6 @@ impl Default for Settings {
     }
 }
 
-impl Settings {
-    /// Checks settings coming from the UI before they are applied.
-    pub fn validate(&self) -> Result<(), String> {
-        shortcut::parse(&self.shortcut)?;
-        validate_server_url(&self.server_url)
-    }
-}
-
 /// Accepts `https://` addresses, and plain `http://` only for this Mac: the access token must
 /// never cross a network unencrypted.
 pub fn validate_server_url(url: &str) -> Result<(), String> {
@@ -111,6 +103,18 @@ pub struct SettingsPatch {
 }
 
 impl SettingsPatch {
+    /// Checks the changed fields before they are applied. Only those: a bad value saved earlier
+    /// (say, a hand-edited server address) must not block an unrelated change like the language.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(shortcut) = &self.shortcut {
+            shortcut::parse(shortcut)?;
+        }
+        if let Some(url) = &self.server_url {
+            validate_server_url(&normalize_server_url(url))?;
+        }
+        Ok(())
+    }
+
     pub fn apply_to(self, settings: &Settings) -> Settings {
         Settings {
             shortcut: self.shortcut.unwrap_or_else(|| settings.shortcut.clone()),
@@ -182,11 +186,35 @@ mod tests {
 
     #[test]
     fn rejects_shortcuts_that_would_interfere_with_typing() {
-        let settings = Settings {
-            shortcut: "Shift+A".into(),
-            ..Settings::default()
+        let patch = SettingsPatch {
+            shortcut: Some("Shift+A".into()),
+            ..SettingsPatch::default()
         };
-        assert!(settings.validate().is_err());
-        assert!(Settings::default().validate().is_ok());
+        assert!(patch.validate().is_err());
+        let patch = SettingsPatch {
+            shortcut: Some(shortcut::DEFAULT.into()),
+            ..SettingsPatch::default()
+        };
+        assert!(patch.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_only_the_changed_fields() {
+        let bad_url = SettingsPatch {
+            server_url: Some(" http://192.168.1.5:8787/ ".into()),
+            ..SettingsPatch::default()
+        };
+        assert!(bad_url.validate().is_err());
+        // Changing the language works even if the saved address is bad.
+        let language = SettingsPatch {
+            language: Some(Language::Cs),
+            ..SettingsPatch::default()
+        };
+        assert!(language.validate().is_ok());
+        let good_url = SettingsPatch {
+            server_url: Some(" https://voca.example.com/ ".into()),
+            ..SettingsPatch::default()
+        };
+        assert!(good_url.validate().is_ok());
     }
 }

@@ -43,15 +43,17 @@ recording as 16 kHz mono 16-bit WAV (about 32 KB per second). The answer is
 `{"text": "…", "language": "cs", "durationSeconds": 3.2}`.
 
 Errors always look like `{"error": {"code": "…", "message": "…", "retryable": true|false}}`. The
-app shows `message` as is, and retries once when `retryable` is true.
+app shows `message` as is, and retries once when `retryable` is true. Only failures where
+retrying is safe and might help are retryable (Deepgram busy or unreachable). A timeout isn't:
+Deepgram may still be working on the first request, and would bill twice.
 
 | Code | When |
 | ---- | ---- |
 | `unauthorized` (401) | Missing or unknown token |
 | `invalid_audio` (400), `unsupported_media_type` (415) | Not a WAV recording |
 | `too_large` / `too_long` (413) | Over 15 MB, or over 5 minutes |
-| `rate_limited` (429) | More than `VOCA_REQUESTS_PER_MINUTE` in a minute (retryable) |
-| `daily_limit` (429) | Used `VOCA_DAILY_LIMIT_MINUTES` today (resets at midnight UTC) |
+| `rate_limited` (429) | More than `VOCA_REQUESTS_PER_MINUTE` in a minute |
+| `daily_limit` (429) | Used `VOCA_DAILY_LIMIT_MINUTES` today, or the recording is longer than what's left (resets at midnight UTC) |
 | `provider_error` (422/502/503/504) | Deepgram refused, failed or was unreachable; the message says which |
 
 `GET /v1/me` reports who a token belongs to and today's usage. The app's "Test connection" uses

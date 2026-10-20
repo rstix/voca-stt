@@ -91,9 +91,9 @@ impl AppState {
 pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings, String> {
     let state = app.state::<AppState>();
     let _one_at_a_time = state.settings_update.lock().unwrap();
+    patch.validate()?;
     let old = state.settings.lock().unwrap().clone();
     let new = patch.apply_to(&old);
-    new.validate()?;
 
     let shortcut_broken = state.shortcut_error.lock().unwrap().is_some();
     if new.shortcut != old.shortcut || shortcut_broken {
@@ -149,12 +149,15 @@ pub fn set_access_token(app: &AppHandle, token: &str) -> Result<bool, String> {
     }
     let token = (!token.is_empty()).then(|| token.to_string());
     let state = app.state::<AppState>();
+    // Held while writing, so two quick saves can't leave the file and memory disagreeing.
+    let mut current = state.access_token.lock().unwrap();
     let credentials = Credentials {
         access_token: token.clone(),
     };
     storage::write_private_json(&state.paths.credentials, &credentials)?;
     let has_token = token.is_some();
-    *state.access_token.lock().unwrap() = token;
+    *current = token;
+    drop(current);
     log::info!(
         "Access token {}",
         if has_token { "saved" } else { "removed" }

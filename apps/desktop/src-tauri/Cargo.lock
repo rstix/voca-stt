@@ -4244,6 +4244,7 @@ name = "voca"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "bytes",
  "cpal",
  "log",
  "objc2",
