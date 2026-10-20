@@ -1,0 +1,68 @@
+"""Server configuration, read from environment variables (and a local `.env` file).
+
+See `.env.example` for every variable. The Deepgram key lives only here, on the server.
+"""
+
+import re
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_TOKEN_ENTRY = re.compile(r"^(?P<name>[A-Za-z0-9_.-]{1,40}):(?P<hash>[0-9a-f]{64})$")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="VOCA_", env_file=".env", extra="ignore")
+
+    # "deepgram" for real transcription, "fake" for canned text (testing without a key).
+    provider: Literal["deepgram", "fake"] = "deepgram"
+    deepgram_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPGRAM_API_KEY")
+    deepgram_model: str = Field(default="nova-3", validation_alias="DEEPGRAM_MODEL")
+
+    # Who may use the server: comma-separated "name:sha256-of-token" pairs.
+    # Create entries with `uv run voca-api token <name>`.
+    tokens: str = ""
+
+    daily_limit_minutes: float = Field(default=60, gt=0)
+    requests_per_minute: int = Field(default=30, gt=0)
+    # Recordings are capped at 5 minutes on the desktop; 16 kHz mono 16-bit is ~9.6 MB.
+    max_upload_mb: float = Field(default=15, gt=0)
+
+    host: str = "127.0.0.1"
+    port: int = 8787
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.provider == "deepgram" and not self.deepgram_api_key:
+            raise ValueError(
+                "DEEPGRAM_API_KEY is not set. Add it to .env, or set VOCA_PROVIDER=fake to test "
+                "without Deepgram."
+            )
+        self.token_hashes()  # fail at startup, not on the first request
+        return self
+
+    def token_hashes(self) -> dict[str, str]:
+        """Maps sha256(token) to the user's name."""
+        users: dict[str, str] = {}
+        for raw in self.tokens.split(","):
+            entry = raw.strip()
+            if not entry:
+                continue
+            match = _TOKEN_ENTRY.match(entry)
+            if not match:
+                raise ValueError(
+                    f"VOCA_TOKENS entry {entry.split(':')[0]!r} is not 'name:sha256'. "
+                    "Create one with `uv run voca-api token <name>`."
+                )
+            users[match["hash"]] = match["name"]
+        if not users:
+            raise ValueError(
+                "VOCA_TOKENS is empty, so nobody could use the server. "
+                "Create a token with `uv run voca-api token <name>`."
+            )
+        return users
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return int(self.max_upload_mb * 1024 * 1024)

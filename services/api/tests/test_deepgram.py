@@ -1,0 +1,121 @@
+import asyncio
+import json
+
+import httpx2 as httpx
+import pytest
+
+from app.providers import ProviderError
+from app.providers.deepgram import DeepgramProvider
+
+AUDIO = b"RIFF....WAVE fake bytes"
+
+
+def provider_with(handler) -> DeepgramProvider:
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return DeepgramProvider(api_key="dg-secret", model="nova-3", client=client)
+
+
+def transcribe(provider: DeepgramProvider, language: str = "cs") -> str:
+    return asyncio.run(provider.transcribe(AUDIO, language=language, seconds=2.0)).text
+
+
+def deepgram_answer(transcript: str) -> dict:
+    return {
+        "metadata": {"request_id": "abc", "duration": 2.0},
+        "results": {
+            "channels": [{"alternatives": [{"transcript": transcript, "confidence": 0.98}]}]
+        },
+    }
+
+
+def test_sends_the_recording_with_model_language_and_key():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=deepgram_answer("Dobrý den."))
+
+    assert transcribe(provider_with(handler)) == "Dobrý den."
+    request = seen[0]
+    assert request.method == "POST"
+    assert request.url.host == "api.deepgram.com"
+    assert request.url.path == "/v1/listen"
+    assert dict(request.url.params) == {"model": "nova-3", "language": "cs", "smart_format": "true"}
+    assert request.headers["Authorization"] == "Token dg-secret"
+    assert request.headers["Content-Type"] == "audio/wav"
+    assert request.content == AUDIO
+
+
+def test_no_alternatives_means_no_text():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": {"channels": [{"alternatives": []}]}})
+
+    assert transcribe(provider_with(handler)) == ""
+
+
+def provider_error(status: int, body: dict | str | None = None) -> ProviderError:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        if isinstance(body, dict):
+            return httpx.Response(status, json=body, headers={"dg-request-id": "req-1"})
+        return httpx.Response(status, text=body or "")
+
+    with pytest.raises(ProviderError) as caught:
+        transcribe(provider_with(handler))
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected_status", "retryable", "message_part"),
+    [
+        (
+            401,
+            {"err_code": "INVALID_AUTH", "err_msg": "Invalid credentials."},
+            502,
+            False,
+            "DEEPGRAM_API_KEY",
+        ),
+        (402, {"err_msg": "Insufficient credits."}, 502, False, "out of credit"),
+        (429, {"err_msg": "Too many requests."}, 503, True, "busy"),
+        (
+            400,
+            {"err_code": "Bad Request", "err_msg": "Unsupported language."},
+            422,
+            False,
+            "Unsupported language.",
+        ),
+        (400, "not json", 422, False, "couldn't process this recording."),
+        (500, {"err_msg": "Internal error"}, 503, True, "having problems"),
+    ],
+)
+def test_maps_deepgram_errors(status, body, expected_status, retryable, message_part):
+    error = provider_error(status, body)
+    assert error.status == expected_status
+    assert error.retryable is retryable
+    assert message_part in error.message
+    assert "dg-secret" not in error.message
+
+
+def test_unexpected_answer_shape_is_a_retryable_error():
+    error = provider_error(200, {"results": "nope"})
+    assert (error.status, error.retryable) == (502, True)
+
+
+def test_timeouts_and_connection_failures_are_retryable():
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    for handler, status in ((timeout, 504), (refused, 503)):
+        with pytest.raises(ProviderError) as caught:
+            transcribe(provider_with(handler))
+        assert (caught.value.status, caught.value.retryable) == (status, True)
+
+
+def test_error_details_are_logged_without_the_key(caplog):
+    provider_error(400, {"err_msg": "Unsupported language."})
+    assert "Unsupported language." in caplog.text
+    assert "req-1" in caplog.text
+    assert "dg-secret" not in caplog.text
+    assert json.dumps(deepgram_answer("x"))  # helper stays serialisable
