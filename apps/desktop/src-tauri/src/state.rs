@@ -30,6 +30,9 @@ pub type SessionId = u64;
 
 /// Shorter recordings are treated as accidental taps and thrown away.
 pub const MIN_RECORDING: Duration = Duration::from_millis(300);
+/// Holding Fn is also how Mac keyboards type some keys (Fn+← is Home, Fn+⌫ deletes forward). A
+/// key pressed this soon after Fn means it was one of those, not the start of a dictation.
+pub const COMBO_WINDOW: Duration = Duration::from_secs(1);
 /// Recording stops on its own after this long, in case the key release is never seen.
 pub const MAX_RECORDING: Duration = Duration::from_secs(5 * 60);
 /// How long results stay on screen before Voca goes back to idle.
@@ -90,6 +93,12 @@ pub enum Event {
         at: Instant,
     },
     CancelRequested,
+    /// Another key was pressed while the shortcut key was held (Fn+⌫, say): it was a key
+    /// combination, not a dictation. Only cancels a recording that started within
+    /// [`COMBO_WINDOW`], so a stray key can't throw away a dictation in progress.
+    ShortcutCombined {
+        at: Instant,
+    },
     AudioFailed {
         session: SessionId,
         message: String,
@@ -128,6 +137,7 @@ impl Event {
             Event::ShortcutPressed { .. } => "ShortcutPressed",
             Event::ShortcutReleased { .. } => "ShortcutReleased",
             Event::CancelRequested => "CancelRequested",
+            Event::ShortcutCombined { .. } => "ShortcutCombined",
             Event::AudioFailed { .. } => "AudioFailed",
             Event::AudioCaptured { .. } => "AudioCaptured",
             Event::TranscriptReady { .. } => "TranscriptReady",
@@ -261,6 +271,16 @@ impl Machine {
             }
 
             (State::Recording { session, .. }, Event::CancelRequested) => {
+                (State::Idle, vec![DiscardAudio { session }])
+            }
+            (
+                State::Recording {
+                    session,
+                    started_at,
+                    ..
+                },
+                Event::ShortcutCombined { at },
+            ) if at.saturating_duration_since(started_at) < COMBO_WINDOW => {
                 (State::Idle, vec![DiscardAudio { session }])
             }
             // Whatever is still in flight for this session will be ignored when it arrives.
@@ -1007,6 +1027,37 @@ mod tests {
                 delay: NOTICE_DISPLAY
             }]
         );
+    }
+
+    #[test]
+    fn a_key_combination_right_after_the_press_is_not_a_dictation() {
+        let t0 = Instant::now();
+        let mut machine = recording(t0);
+        let effects = machine.handle(Event::ShortcutCombined {
+            at: t0 + Duration::from_millis(200),
+        });
+        assert_eq!(effects, vec![Effect::DiscardAudio { session: 1 }]);
+        assert_eq!(machine.state(), &State::Idle);
+    }
+
+    #[test]
+    fn a_stray_key_during_a_dictation_doesnt_throw_it_away() {
+        let t0 = Instant::now();
+        let mut machine = recording(t0);
+        let effects = machine.handle(Event::ShortcutCombined {
+            at: t0 + COMBO_WINDOW + Duration::from_millis(1),
+        });
+        assert!(effects.is_empty());
+        assert!(matches!(machine.state(), State::Recording { .. }));
+
+        // And a combination never touches a dictation that is already being transcribed.
+        let mut machine = finalizing(t0);
+        assert!(
+            machine
+                .handle(Event::ShortcutCombined { at: t0 })
+                .is_empty()
+        );
+        assert!(matches!(machine.state(), State::Finalizing { .. }));
     }
 
     #[test]

@@ -22,6 +22,8 @@ const FLAG_SHIFT: u64 = 0x0002_0000;
 const FLAG_CONTROL: u64 = 0x0004_0000;
 const FLAG_OPTION: u64 = 0x0008_0000;
 const FLAG_COMMAND: u64 = 0x0010_0000;
+/// Set while the Fn (🌐) key is held.
+pub const FLAG_FN: u64 = 0x0080_0000;
 /// Device-specific "left ⌘" bit. Some apps only treat ⌘V as paste when it is set.
 const FLAG_LEFT_COMMAND_DEVICE: u64 = 0x0000_0008;
 const ALL_MODIFIERS: u64 = FLAG_SHIFT | FLAG_CONTROL | FLAG_OPTION | FLAG_COMMAND;

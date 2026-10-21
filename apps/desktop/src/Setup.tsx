@@ -17,7 +17,7 @@ import {
   permissionsDone,
   type Attempt,
 } from "./setupProgress";
-import { formatAccelerator } from "./shortcut";
+import { formatAccelerator, shortcutDescription } from "./shortcut";
 import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import type { Settings, Snapshot } from "./types";
@@ -118,11 +118,12 @@ export function Setup({
       <Section title="3. Try it" done={steps.tryIt}>
         <Row
           label="Shortcut"
-          description="Hold to record, release to insert. Click to change it."
+          description={shortcutDescription(settings.shortcut)}
         >
           <ShortcutField
             value={settings.shortcut}
             onChange={(shortcut) => save({ shortcut })}
+            allowFn={snapshot.platform === "macos"}
           />
         </Row>
         <Row label="Language" description="Also switchable from the menu bar.">

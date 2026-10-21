@@ -1,13 +1,14 @@
-//! The global hold-to-talk shortcut.
+//! The global hold-to-talk shortcut: a key combination such as ⌃⌥Space, or (on macOS) holding
+//! the Fn (🌐) key on its own.
 //!
-//! The global-shortcut plugin reports both press and release for key combinations such as
-//! ⌃⌥Space, which is all hold-to-talk needs. Single modifier keys (holding Fn or Right ⌥ on
-//! their own) are not supported by the underlying macOS API.
+//! The global-shortcut plugin reports both press and release for key combinations, which is all
+//! hold-to-talk needs. It can't register Fn on its own, so for Fn, `macos::fn_key` watches
+//! modifier changes and reports them to [`on_fn_input`]; [`FnTracker`] decides what they mean.
 
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     time::Instant,
 };
@@ -21,6 +22,12 @@ use crate::{app_state::AppState, state::Event};
 
 /// ⌃⌥Space. Avoids ⌃Space, which macOS uses to switch keyboard layouts.
 pub const DEFAULT: &str = "Control+Alt+Space";
+/// The setting for holding the Fn (🌐) key on its own.
+pub const FN: &str = "Fn";
+
+pub fn is_fn(accelerator: &str) -> bool {
+    accelerator == FN
+}
 
 /// The currently active dictation shortcut.
 ///
@@ -31,9 +38,20 @@ pub struct ActiveShortcut {
     shortcut: Mutex<Option<Shortcut>>,
     id: AtomicU32,
     suspended: AtomicBool,
+    /// Holding Fn is the shortcut (instead of `shortcut`).
+    fn_key: AtomicBool,
 }
 
 impl ActiveShortcut {
+    pub fn is_fn(&self) -> bool {
+        self.fn_key.load(Ordering::SeqCst)
+    }
+
+    /// Whether Fn presses should start dictations right now.
+    fn fn_listening(&self) -> bool {
+        self.is_fn() && !self.suspended.load(Ordering::SeqCst)
+    }
+
     pub fn get(&self) -> Option<Shortcut> {
         *self.shortcut.lock().unwrap()
     }
@@ -47,6 +65,19 @@ impl ActiveShortcut {
     fn matches(&self, shortcut: &Shortcut) -> bool {
         self.id.load(Ordering::SeqCst) == shortcut.id()
     }
+}
+
+/// Checks a shortcut setting: Fn (macOS only), or a key combination that doesn't get in the way
+/// of typing.
+pub fn validate(accelerator: &str) -> Result<(), String> {
+    if is_fn(accelerator) {
+        return if cfg!(target_os = "macos") {
+            Ok(())
+        } else {
+            Err("Holding Fn as the shortcut only works on macOS.".to_string())
+        };
+    }
+    parse(accelerator).map(|_| ())
 }
 
 /// Parses an accelerator such as `Control+Alt+Space`, rejecting combinations that would get in
@@ -99,6 +130,9 @@ fn is_function_key(key: Code) -> bool {
 
 /// Human-readable form for menus, e.g. `⌃⌥Space`.
 pub fn display(accelerator: &str) -> String {
+    if is_fn(accelerator) {
+        return "Fn (🌐)".to_string();
+    }
     let Ok(shortcut) = accelerator.parse::<Shortcut>() else {
         return accelerator.to_string();
     };
@@ -125,6 +159,9 @@ pub fn display(accelerator: &str) -> String {
 /// Makes `accelerator` the dictation shortcut, replacing the previous one. If the new shortcut
 /// can't be registered (for example because another app owns it), the old one stays active.
 pub fn activate(app: &AppHandle, accelerator: &str) -> Result<(), String> {
+    if is_fn(accelerator) {
+        return activate_fn(app);
+    }
     let new = parse(accelerator)?;
     let state = app.state::<AppState>();
     let active = &state.shortcut;
@@ -148,7 +185,35 @@ pub fn activate(app: &AppHandle, accelerator: &str) -> Result<(), String> {
         ));
     }
     active.set(Some(new));
+    active.fn_key.store(false, Ordering::SeqCst);
     log::info!("Dictation shortcut set to {}", display(accelerator));
+    Ok(())
+}
+
+/// Makes holding Fn the dictation shortcut. Needs the Accessibility permission, which macOS
+/// requires for watching keys pressed in other apps.
+fn activate_fn(app: &AppHandle) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Holding Fn as the shortcut only works on macOS.".to_string());
+    }
+    if !crate::permissions::accessibility_granted() {
+        return Err(
+            "Holding Fn needs the Accessibility permission. Allow it, then choose Fn again."
+                .to_string(),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::fn_key::install(app)?;
+
+    let state = app.state::<AppState>();
+    let active = &state.shortcut;
+    let suspended = active.suspended.swap(false, Ordering::SeqCst);
+    if let Some(old) = active.get().filter(|_| !suspended) {
+        let _ = app.global_shortcut().unregister(old);
+    }
+    active.set(None);
+    active.fn_key.store(true, Ordering::SeqCst);
+    log::info!("Dictation shortcut set to {}", display(FN));
     Ok(())
 }
 
@@ -156,6 +221,11 @@ pub fn activate(app: &AppHandle, accelerator: &str) -> Result<(), String> {
 pub fn set_suspended(app: &AppHandle, suspended: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let active = &state.shortcut;
+    if active.is_fn() {
+        // Nothing to unregister: the Fn monitor just ignores the key while suspended.
+        active.suspended.store(suspended, Ordering::SeqCst);
+        return Ok(());
+    }
     let Some(shortcut) = active.get() else {
         return Ok(());
     };
@@ -198,9 +268,195 @@ pub fn on_event(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     }
 }
 
+/// What the keyboard did, as far as holding Fn is concerned.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum KeyInput {
+    /// Modifier keys changed: whether Fn, and any of ⇧⌃⌥⌘, are now held.
+    Modifiers { fn_down: bool, others_down: bool },
+    /// Any other key was pressed.
+    Key,
+}
+
+/// What holding Fn means for dictation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FnAction {
+    Press,
+    Release,
+    /// Fn turned out to be part of a key combination (Fn+⌫, ⌘Fn…).
+    Combined,
+}
+
+/// Follows the Fn key from the modifier changes and key presses macOS reports. Pure, so the
+/// rules are unit-tested; the state lives in an atomic because the monitor runs on the main
+/// thread, which must never wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FnTracker {
+    /// Fn is up.
+    Up,
+    /// Fn is held on its own: a dictation.
+    Held,
+    /// Fn is held as part of a key combination: not a dictation until Fn goes up again.
+    Combined,
+}
+
+impl FnTracker {
+    pub fn next(self, input: KeyInput) -> (FnTracker, Option<FnAction>) {
+        use FnTracker::*;
+        match (self, input) {
+            (
+                Up,
+                KeyInput::Modifiers {
+                    fn_down: true,
+                    others_down: false,
+                },
+            ) => (Held, Some(FnAction::Press)),
+            // Fn added to ⌘ or another modifier: someone else's shortcut.
+            (
+                Up,
+                KeyInput::Modifiers {
+                    fn_down: true,
+                    others_down: true,
+                },
+            ) => (Combined, None),
+            (
+                Held,
+                KeyInput::Modifiers {
+                    fn_down: true,
+                    others_down: true,
+                },
+            )
+            | (Held, KeyInput::Key) => (Combined, Some(FnAction::Combined)),
+            // Releasing Fn always ends the press. If the recording was already cancelled (or never
+            // started), the state machine ignores the release.
+            (Held | Combined, KeyInput::Modifiers { fn_down: false, .. }) => {
+                (Up, Some(FnAction::Release))
+            }
+            (state, _) => (state, None),
+        }
+    }
+
+    fn to_u8(self) -> u8 {
+        self as u8
+    }
+
+    fn from_u8(value: u8) -> FnTracker {
+        match value {
+            1 => FnTracker::Held,
+            2 => FnTracker::Combined,
+            _ => FnTracker::Up,
+        }
+    }
+}
+
+static FN_STATE: AtomicU8 = AtomicU8::new(0);
+
+/// Called by the Fn key monitor (on the main thread) for every modifier change and key press.
+/// Takes no locks: it only reads atomics and sends to the controller.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn on_fn_input(app: &AppHandle, input: KeyInput) {
+    let current = FnTracker::from_u8(FN_STATE.load(Ordering::SeqCst));
+    let (next, action) = current.next(input);
+    FN_STATE.store(next.to_u8(), Ordering::SeqCst);
+
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Some(action) = action.filter(|_| state.shortcut.fn_listening()) else {
+        return;
+    };
+    let at = Instant::now();
+    match action {
+        FnAction::Press => state.controller.shortcut_pressed(at),
+        FnAction::Release => state
+            .controller
+            .send(Event::ShortcutReleased { session: None, at }),
+        FnAction::Combined => state.controller.send(Event::ShortcutCombined { at }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mods(fn_down: bool, others_down: bool) -> KeyInput {
+        KeyInput::Modifiers {
+            fn_down,
+            others_down,
+        }
+    }
+
+    /// Feeds inputs to a tracker starting at Up and returns the actions.
+    fn actions(inputs: &[KeyInput]) -> Vec<FnAction> {
+        let mut tracker = FnTracker::Up;
+        let mut actions = Vec::new();
+        for &input in inputs {
+            let (next, action) = tracker.next(input);
+            tracker = next;
+            actions.extend(action);
+        }
+        actions
+    }
+
+    #[test]
+    fn holding_fn_alone_is_a_dictation() {
+        assert_eq!(
+            actions(&[mods(true, false), mods(false, false)]),
+            [FnAction::Press, FnAction::Release]
+        );
+    }
+
+    #[test]
+    fn fn_with_another_key_is_a_key_combination() {
+        // Fn+⌫ (forward delete) or Fn+← (Home): the press is taken back.
+        assert_eq!(
+            actions(&[
+                mods(true, false),
+                KeyInput::Key,
+                KeyInput::Key,
+                mods(false, false)
+            ]),
+            [FnAction::Press, FnAction::Combined, FnAction::Release]
+        );
+        // Adding ⌘ while holding Fn.
+        assert_eq!(
+            actions(&[
+                mods(true, false),
+                mods(true, true),
+                mods(true, false),
+                mods(false, false)
+            ]),
+            [FnAction::Press, FnAction::Combined, FnAction::Release]
+        );
+    }
+
+    #[test]
+    fn fn_added_to_other_modifiers_is_not_a_dictation() {
+        // ⌘ held, then Fn, then ⌘ let go while Fn is still down: never a press.
+        assert_eq!(
+            actions(&[
+                mods(false, true),
+                mods(true, true),
+                mods(true, false),
+                mods(false, false)
+            ]),
+            [FnAction::Release]
+        );
+    }
+
+    #[test]
+    fn other_keys_and_modifiers_alone_do_nothing() {
+        // Arrow keys report the Fn flag in their key events, but no Fn modifier change.
+        assert!(actions(&[KeyInput::Key, mods(false, true), mods(false, false)]).is_empty());
+    }
+
+    #[test]
+    fn fn_is_valid_only_on_macos() {
+        assert_eq!(validate(FN).is_ok(), cfg!(target_os = "macos"));
+        assert!(validate(DEFAULT).is_ok());
+        assert!(validate("A").is_err());
+        assert_eq!(display(FN), "Fn (🌐)");
+    }
 
     #[test]
     fn accepts_modifier_combinations_and_function_keys() {

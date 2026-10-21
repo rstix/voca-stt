@@ -15,7 +15,7 @@ import { Setup } from "./Setup";
 import { permissionsDone } from "./setupProgress";
 import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
-import { formatAccelerator } from "./shortcut";
+import { formatAccelerator, shortcutDescription } from "./shortcut";
 import {
   type HistoryEntry,
   type Settings as SettingsData,
@@ -148,10 +148,14 @@ export function Settings() {
       </Section>
 
       <Section title="Dictation">
-        <Row label="Shortcut" description="Hold to record, release to insert.">
+        <Row
+          label="Shortcut"
+          description={shortcutDescription(settings.shortcut)}
+        >
           <ShortcutField
             value={settings.shortcut}
             onChange={(shortcut) => save({ shortcut })}
+            allowFn={isMac}
           />
         </Row>
         <Row label="Language" description="Also switchable from the menu bar.">

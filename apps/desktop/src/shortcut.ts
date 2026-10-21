@@ -105,8 +105,12 @@ export function acceleratorFromEvent(event: KeyPress): string | null {
   return parts.join("+");
 }
 
+/** The setting for holding the Fn (🌐) key on its own (macOS). Same as `shortcut::FN` in Rust. */
+export const FN = "Fn";
+
 /** Same rule as the Rust side: needs ⌃, ⌥ or ⌘ unless it is an F-key. */
 export function isTypingSafe(accelerator: string): boolean {
+  if (accelerator === FN) return true;
   const parts = accelerator.split("+");
   const key = parts[parts.length - 1] ?? "";
   return (
@@ -117,6 +121,7 @@ export function isTypingSafe(accelerator: string): boolean {
 
 /** Displays an accelerator with macOS symbols, e.g. "⌃⌥Space". */
 export function formatAccelerator(accelerator: string): string {
+  if (accelerator === FN) return "Fn (🌐)";
   const parts = accelerator.split("+");
   const key = parts[parts.length - 1] ?? "";
   const modifiers = MODIFIERS.filter(([name]) => parts.includes(name))
@@ -125,4 +130,11 @@ export function formatAccelerator(accelerator: string): string {
   const keyLabel =
     KEY_SYMBOLS[key] ?? key.replace(/^Key/, "").replace(/^Digit/, "");
   return modifiers + keyLabel;
+}
+
+/** What the shortcut row says, including the macOS setting Fn needs. */
+export function shortcutDescription(accelerator: string): string {
+  return accelerator === FN
+    ? "Hold Fn to record. In System Settings → Keyboard, set “Press 🌐 key to” to “Do Nothing”, or macOS reacts to it too."
+    : "Hold to record, release to insert.";
 }

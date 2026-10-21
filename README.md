@@ -21,7 +21,7 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 - If transcription fails (say, the server isn't running), Voca keeps that recording in memory.
   Fix the problem, click where the text should go, and choose **Retry Last Dictation** in the
   menu bar. Only the latest recording is kept, and never on disk.
-- Hold **⌃⌥Space** (configurable) to record from the default microphone. When you release, the
+- Hold **⌃⌥Space** (configurable, or hold **Fn** on its own) to record from the default microphone. When you release, the
   recording is sent to your Voca server and transcribed. The text goes onto the clipboard, Voca
   presses ⌘V for you in the focused app, and then puts your previous clipboard back.
 - A small indicator near the bottom of the screen shows recording, transcribing and the result.

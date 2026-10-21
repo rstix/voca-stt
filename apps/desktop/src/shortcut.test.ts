@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  FN,
   acceleratorFromEvent,
   formatAccelerator,
   isTypingSafe,
@@ -43,6 +44,10 @@ describe("isTypingSafe", () => {
     expect(isTypingSafe("Shift+KeyA")).toBe(false);
     expect(isTypingSafe("Space")).toBe(false);
   });
+
+  it("allows holding Fn on its own", () => {
+    expect(isTypingSafe(FN)).toBe(true);
+  });
 });
 
 describe("formatAccelerator", () => {
@@ -51,5 +56,6 @@ describe("formatAccelerator", () => {
     expect(formatAccelerator("Shift+Super+KeyD")).toBe("⇧⌘D");
     expect(formatAccelerator("Control+Digit1")).toBe("⌃1");
     expect(formatAccelerator("Alt+Backquote")).toBe("⌥`");
+    expect(formatAccelerator(FN)).toBe("Fn (🌐)");
   });
 });
