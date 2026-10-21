@@ -1,11 +1,12 @@
 import stat
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from pydantic import ValidationError
 
 from app import cli
-from app.auth import TOKEN_PREFIX, TokenRegistry, hash_token, new_token
+from app.auth import TOKEN_PREFIX, TokenRegistry, hash_token, invite_code, new_token
 from app.config import Settings
 
 from .conftest import TOKEN, make_settings
@@ -61,6 +62,37 @@ def test_token_command_prints_a_token_and_its_entry(monkeypatch, capsys):
     output = capsys.readouterr().out
     token = next(word for word in output.split() if word.startswith(TOKEN_PREFIX))
     assert f"anna:{hash_token(token)}" in output
+    assert "voca://" not in output
+
+
+def test_token_command_prints_an_invite_code_for_a_server(monkeypatch, capsys):
+    monkeypatch.setattr(
+        sys, "argv", ["voca-api", "token", "anna", "--server", "https://voca.example.com/"]
+    )
+    cli.main()
+    output = capsys.readouterr().out
+    invite = next(word for word in output.split() if word.startswith("voca://"))
+    parts = urlsplit(invite)
+    query = parse_qs(parts.query)
+    assert (parts.scheme, parts.netloc) == ("voca", "connect")
+    assert query["server"] == ["https://voca.example.com"]
+    assert f"anna:{hash_token(query['token'][0])}" in output
+
+
+def test_invite_codes_only_point_where_the_app_sends_tokens():
+    assert invite_code("http://127.0.0.1:8787", "voca_x").startswith("voca://connect?")
+    assert invite_code("http://localhost:8787", "voca_x")
+    for address in ("http://voca.example.com", "ftp://voca.example.com", "https://"):
+        with pytest.raises(ValueError):
+            invite_code(address, "voca_x")
+
+
+def test_token_command_refuses_a_plain_http_server(monkeypatch):
+    monkeypatch.setattr(
+        sys, "argv", ["voca-api", "token", "anna", "--server", "http://voca.example.com"]
+    )
+    with pytest.raises(SystemExit, match="https://"):
+        cli.main()
 
 
 def run_setup(monkeypatch, tmp_path, key: str, name: str = "roman") -> str:

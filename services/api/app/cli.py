@@ -3,6 +3,7 @@
 uv run voca-api              start the server (host/port from VOCA_HOST / VOCA_PORT)
 uv run voca-api setup NAME   first run: create .env with an access token for NAME
 uv run voca-api token NAME   create an access token for NAME
+    --server URL             also print an invite code: the address and token in one string
 """
 
 import argparse
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .auth import hash_token, new_token
+from .auth import hash_token, invite_code, new_token
 from .config import NAME_PATTERN
 
 
@@ -27,12 +28,17 @@ def main() -> None:
     setup.add_argument("name", help="your name, e.g. roman")
     token = commands.add_parser("token", help="create an access token for a person")
     token.add_argument("name", help="who the token is for, e.g. roman")
+    token.add_argument(
+        "--server",
+        metavar="URL",
+        help="the server's public address, e.g. https://voca.example.com; prints an invite code",
+    )
     args = parser.parse_args()
 
     if args.command == "setup":
         _setup(_checked_name(args.name))
     elif args.command == "token":
-        _print_token(_checked_name(args.name))
+        _print_token(_checked_name(args.name), args.server)
     else:
         _serve()
 
@@ -82,11 +88,21 @@ def _setup(name: str) -> None:
     print("Start the server with:  uv run voca-api")
 
 
-def _print_token(name: str) -> None:
+def _print_token(name: str, server: str | None = None) -> None:
     token = new_token()
+    invite = None
+    if server is not None:
+        try:
+            invite = invite_code(server, token)
+        except ValueError as error:
+            sys.exit(str(error))
     print(f"Access token for {name} (paste it into Voca Settings; it isn't stored anywhere):\n")
     print(f"    {token}\n")
-    print("Add this entry to VOCA_TOKENS in .env (separate several people with commas):\n")
+    if invite:
+        print(f"Or send {name} this invite code, which also holds the server address. Send it")
+        print("privately (it works like a password); it's pasted into the same field in Voca:\n")
+        print(f"    {invite}\n")
+    print("Add this entry to VOCA_TOKENS (separate several people with commas):\n")
     print(f"    {name}:{hash_token(token)}\n")
 
 

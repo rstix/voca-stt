@@ -123,6 +123,7 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | Stop the server, dictate (fails), start it, dictate something new | The new dictation works, and Retry Last Dictation is greyed out (only the latest recording is kept). |
 | Settings → Transcription → Remove the token, dictate | Pill: "Add your access token in Voca Settings → Transcription." |
 | Save a made-up token | The connection is checked by itself: "The server didn't accept this access token. Check it in Voca Settings." |
+| In `services/api`: `uv run voca-api token roman --server http://127.0.0.1:8787`. Add the printed `roman:…` entry to `VOCA_TOKENS` in `.env` (comma-separated), restart the server. In Settings → Transcription, paste the invite code (`voca://…`) into the access token field, **Save** | "Connected to 127.0.0.1:8787 as roman". |
 | Put a wrong `DEEPGRAM_API_KEY` in `.env`, restart the server, dictate | Pill: "The server's Deepgram API key was rejected. Check DEEPGRAM_API_KEY on the server." |
 | Set `VOCA_DAILY_LIMIT_MINUTES=0.1` (6 s), restart, dictate for ~4 s, then ~4 s again | The first works. The second: "Longer than the 2 seconds of dictation you have left today. Resets at midnight UTC." (the number depends on how long the first one was). Remove the setting afterwards and restart. |
 

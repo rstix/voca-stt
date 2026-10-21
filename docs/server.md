@@ -80,7 +80,7 @@ All settings come from environment variables, or from `.env` in `services/api`:
 | `VOCA_DAILY_LIMIT_MINUTES` | `60` | Minutes of audio per person per day |
 | `VOCA_REQUESTS_PER_MINUTE` | `30` | Dictations per person per minute |
 | `VOCA_MAX_UPLOAD_MB` | `15` | Largest accepted upload |
-| `VOCA_HOST`, `VOCA_PORT` | `127.0.0.1`, `8787` | Where to listen |
+| `VOCA_HOST`, `VOCA_PORT` | `127.0.0.1`, `8787` | Where to listen (`PORT` also works for the port, as hosts set it) |
 
 ## Privacy and security
 
@@ -97,19 +97,64 @@ All settings come from environment variables, or from `.env` in `services/api`:
   runaway client or a leaked token from running up a bill; real accounts would need persistent
   accounting.
 
-## Hosting it for friends (later)
+## Hosting it for friends
 
-Not set up yet. When you're ready:
+The server ships as a container image (`services/api/Dockerfile`), so it runs on any host that
+runs containers. No host is set up yet. Whichever you pick:
 
-- Run the same command on a small always-on host, ideally in the EU near you: a container on
-  Fly.io, Railway, Render, or a small VPS. Put the variables in the host's secret settings, not
-  in a file.
-- It **must** sit behind HTTPS. The app refuses plain `http://` for anything but this Mac, so
-  tokens are never sent unencrypted. Most hosts above provide HTTPS automatically.
-- Give each friend their own token (`voca-api token anna`) and a daily limit you're happy to pay
-  for. Nova-3 costs roughly half a cent per minute.
-- Have the host restart the process on failure, and watch the logs for `daily_limit` and
-  `provider_error`.
+- **HTTPS is required.** The app refuses plain `http://` for anything but the Mac it runs on, so
+  tokens are never sent unencrypted. Fly.io, Railway and Render all provide HTTPS automatically.
+- **Configuration goes into the host's secret settings,** never into the image: at least
+  `DEEPGRAM_API_KEY` and `VOCA_TOKENS`. The image listens on `0.0.0.0`, on port 8787 or on
+  `PORT` if the host sets it (Railway and Render do).
+- **Run exactly one instance, always on.** Usage limits are kept in memory, so two instances
+  would each allow the full limit, and a stopped one forgets today's usage. Turn off "scale to
+  zero" / auto-stop.
+- **Pick a region near you,** and consider `DEEPGRAM_BASE_URL=https://api.eu.deepgram.com` to
+  keep audio in the EU.
+- Watch the logs for `daily_limit` and `provider_error`. Nova-3 costs roughly half a cent per
+  minute, so set `VOCA_DAILY_LIMIT_MINUTES` to what you're happy to pay for.
+
+Build and try the image locally (needs Docker):
+
+```sh
+cd services/api
+docker build -t voca-api .
+scripts/container-smoke-test.sh voca-api     # starts it with the fake provider and checks it
+```
+
+Example for Fly.io (not set up yet; check their current docs), from `services/api`:
+
+```sh
+fly launch --no-deploy --region fra          # creates fly.toml; set internal_port = 8787
+fly secrets set DEEPGRAM_API_KEY=… VOCA_TOKENS=… DEEPGRAM_BASE_URL=https://api.eu.deepgram.com
+fly deploy
+fly scale count 1                            # one instance (see above)
+```
+
+In `fly.toml`, set `auto_stop_machines = "off"` and `min_machines_running = 1` under
+`[http_service]`.
+
+### Inviting a friend
+
+On your computer, in `services/api`:
+
+```sh
+uv run voca-api token anna --server https://your-voca-server.example.com
+```
+
+It prints three things:
+
+- **The `anna:…` entry.** Add it to `VOCA_TOKENS` in the host's secrets, comma-separated, and
+  restart.
+- **An invite code** (`voca://connect?server=…&token=…`). Send it to Anna privately: it works
+  like a password. She pastes it into Voca's setup guide, in the access token field. That sets
+  the server address and the token in one go, and checks the connection.
+- **The plain token,** if she'd rather enter the address and token separately.
+
+To revoke someone, delete their entry and restart. The app shows which server it's connected
+to ("Connected to your-voca-server.example.com as anna"), so a mistyped or forged invite is
+easy to spot.
 
 ## Development
 

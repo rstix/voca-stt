@@ -1,0 +1,6 @@
+# Only pyproject.toml, uv.lock and app/ go into the image. Never .env (secrets).
+*
+!pyproject.toml
+!uv.lock
+!app/
+app/**/__pycache__

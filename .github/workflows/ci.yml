@@ -45,6 +45,17 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
 
+  api-container:
+    name: Server container (build and smoke test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t voca-api .
+      - run: scripts/container-smoke-test.sh voca-api
+
   desktop-macos:
     name: Desktop app (Rust checks + macOS build)
     # macOS minutes are billed at a higher rate on private repos; this is the only job that

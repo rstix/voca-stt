@@ -6,7 +6,7 @@ See `.env.example` for every variable. The Deepgram key lives only here, on the 
 import re
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # What a person's name in VOCA_TOKENS may look like.
@@ -36,7 +36,8 @@ class Settings(BaseSettings):
     max_upload_mb: float = Field(default=15, gt=0)
 
     host: str = "127.0.0.1"
-    port: int = 8787
+    # VOCA_PORT, or PORT as set by hosts like Railway and Render.
+    port: int = Field(default=8787, validation_alias=AliasChoices("VOCA_PORT", "PORT"))
 
     @model_validator(mode="after")
     def _check(self) -> Self:

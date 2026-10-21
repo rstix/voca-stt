@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::{
     app_state::{self, AppState, events},
     history::Entry,
+    invite,
     permissions::{self, Permissions, PrivacyPane},
     settings::{Settings, SettingsPatch},
     shortcut,
@@ -97,10 +98,15 @@ pub async fn clear_history(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Saves the access token for the Voca server (an empty token removes it). The token is never
-/// sent back to the UI; this returns only whether one is set.
+/// Saves the access token for the Voca server (an empty token removes it), or uses an invite
+/// code (`voca://connect?…`), which also sets the server address. The token is never sent back
+/// to the UI; this returns only whether one is set.
 #[tauri::command]
 pub async fn set_access_token(app: AppHandle, token: String) -> Result<bool, String> {
+    if invite::is_invite(&token) {
+        app_state::apply_invite(&app, &token)?;
+        return Ok(true);
+    }
     app_state::set_access_token(&app, &token)
 }
 

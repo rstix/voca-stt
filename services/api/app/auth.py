@@ -8,6 +8,7 @@ their entry and restarting.
 import hashlib
 import hmac
 import secrets
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import Header
 
@@ -22,6 +23,22 @@ def new_token() -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def invite_code(server_url: str, token: str) -> str:
+    """One string with the server address and a token, for the person to paste into Voca:
+    voca://connect?server=…&token=…. The app accepts the same addresses as in its settings."""
+    server_url = server_url.strip().rstrip("/")
+    parts = urlsplit(server_url)
+    local = parts.hostname in ("localhost", "127.0.0.1", "::1")
+    if parts.scheme != "https" and not (parts.scheme == "http" and local):
+        raise ValueError(
+            f"{server_url!r} isn't a server address Voca accepts: use https://, or "
+            "http://localhost for this computer."
+        )
+    if not parts.hostname:
+        raise ValueError(f"{server_url!r} has no host name.")
+    return "voca://connect?" + urlencode({"server": server_url, "token": token})
 
 
 class TokenRegistry:
