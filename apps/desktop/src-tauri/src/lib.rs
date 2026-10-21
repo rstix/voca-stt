@@ -5,6 +5,7 @@
 //! - `controller` runs the `state` machine and carries out its effects using `audio`
 //!   (microphone), `transcribe` (speech to text) and `insert` (paste into the focused app).
 //! - `app_state` holds settings and recent dictations and keeps the UI (`windows`, `tray`) in sync.
+//! - `meetings` records whole meetings to disk and has them transcribed with who said what.
 //! - `commands` are what the React UI calls.
 //! - `macos` contains all macOS-specific code.
 
@@ -17,6 +18,7 @@ mod insert;
 mod invite;
 #[cfg(target_os = "macos")]
 mod macos;
+mod meetings;
 mod permissions;
 mod settings;
 mod shortcut;
@@ -33,6 +35,7 @@ use crate::{
     app_state::{AppState, Credentials, Paths},
     controller::Controller,
     history::History,
+    meetings::Meetings,
     settings::Settings,
 };
 
@@ -61,6 +64,14 @@ pub fn run() {
             commands::open_logs_folder,
             commands::set_access_token,
             commands::test_connection,
+            commands::list_meetings,
+            commands::start_meeting,
+            commands::stop_meeting,
+            commands::get_meeting,
+            commands::transcribe_meeting,
+            commands::delete_meeting,
+            commands::rename_speaker,
+            commands::copy_meeting,
         ])
         .setup(|app| {
             setup(app)?;
@@ -69,14 +80,14 @@ pub fn run() {
         .on_window_event(windows::on_window_event)
         .build(tauri::generate_context!())
         .expect("error while building Voca")
-        .run(|_app, event| {
+        .run(|app, event| match event {
             // Voca lives in the menu bar: closing its last window must not quit it.
-            if let tauri::RunEvent::ExitRequested {
+            tauri::RunEvent::ExitRequested {
                 code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
-            }
+            } => api.prevent_exit(),
+            // Quitting: keep a meeting that is being recorded.
+            tauri::RunEvent::Exit => meetings::shut_down(app),
+            _ => {}
         });
 }
 
@@ -108,6 +119,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         controller,
         paths,
     ));
+
+    // Before the menu, which shows whether a meeting is recording.
+    app.manage(Meetings::new(app.path().app_data_dir()?.join("meetings")));
 
     windows::create(&handle)?;
     tray::create(&handle)?;

@@ -5,7 +5,7 @@
 <dict>
   <!-- Shown in the macOS microphone permission prompt. Without it, macOS kills the app on first mic access. -->
   <key>NSMicrophoneUsageDescription</key>
-  <string>Voca listens only while you hold the dictation shortcut, then turns your speech into text.</string>
+  <string>Voca listens only while you hold the dictation shortcut or record meeting notes, then turns your speech into text.</string>
   <!-- Menu-bar app: no Dock icon and no app switcher entry. -->
   <key>LSUIElement</key>
   <true/>

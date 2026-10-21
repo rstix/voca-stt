@@ -7,6 +7,8 @@ import { useEffect, useRef } from "react";
 import type {
   Account,
   HistoryEntry,
+  MeetingDetail,
+  MeetingList,
   Permissions,
   Settings,
   Snapshot,
@@ -33,6 +35,17 @@ export const api = {
   setAccessToken: (token: string) =>
     invoke<boolean>("set_access_token", { token }),
   testConnection: () => invoke<Account>("test_connection"),
+  listMeetings: () => invoke<MeetingList>("list_meetings"),
+  /** Resolves once the microphone is on. */
+  startMeeting: () => invoke<void>("start_meeting"),
+  stopMeeting: () => invoke<void>("stop_meeting"),
+  getMeeting: (id: number) => invoke<MeetingDetail>("get_meeting", { id }),
+  transcribeMeeting: (id: number) => invoke<void>("transcribe_meeting", { id }),
+  deleteMeeting: (id: number) => invoke<void>("delete_meeting", { id }),
+  /** An empty name goes back to "Speaker N". */
+  renameSpeaker: (id: number, speaker: string, name: string) =>
+    invoke<MeetingDetail>("rename_speaker", { id, speaker, name }),
+  copyMeeting: (id: number) => invoke<void>("copy_meeting", { id }),
 };
 
 /** Event names and payloads emitted by the Rust side (app_state.rs). */
@@ -43,7 +56,12 @@ interface EventPayloads {
   "voca://permissions": Permissions;
   /** Microphone level, RMS 0..1. */
   "voca://level": number;
+  "voca://meetings": MeetingList;
+  /** Which page the settings window should show (from the menu bar). */
+  "voca://navigate": Page;
 }
+
+export type Page = "settings" | "meetings";
 
 /** Subscribes to a Rust event for the lifetime of the component. */
 export function useVocaEvent<K extends keyof EventPayloads>(

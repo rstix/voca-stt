@@ -2,12 +2,14 @@
 //! indicator (a small pill near the bottom of the screen that never takes focus).
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
-    WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent,
 };
 
 pub const SETTINGS: &str = "settings";
 pub const OVERLAY: &str = "overlay";
+/// Tells the settings window which page to show.
+const NAVIGATE: &str = "voca://navigate";
 
 /// Indicator size and distance from the bottom of the usable screen area, in points.
 const OVERLAY_WIDTH: f64 = 340.0;
@@ -47,6 +49,12 @@ pub fn show_settings(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+}
+
+/// Opens the settings window on the Meetings page.
+pub fn show_meetings(app: &AppHandle) {
+    show_settings(app);
+    let _ = app.emit_to(SETTINGS, NAVIGATE, "meetings");
 }
 
 /// Closing Settings only hides it, so the app keeps running in the menu bar.

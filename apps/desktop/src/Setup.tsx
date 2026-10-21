@@ -95,7 +95,7 @@ export function Setup({
         <PermissionRows
           permissions={permissions}
           run={run}
-          microphone="Voca listens only while you hold the shortcut."
+          microphone="Voca listens only while you hold the shortcut or record a meeting."
           accessibility="Lets Voca paste for you. Turn Voca on in System Settings, then come back here."
         />
       </Section>

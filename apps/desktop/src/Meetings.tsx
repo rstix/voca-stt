@@ -1,0 +1,384 @@
+// The Meetings page: record a meeting, then read who said what. Rust records, transcribes and
+// stores the meetings; this page shows them and passes on what the user does.
+
+import { useEffect, useState } from "react";
+
+import { api, errorMessage, useVocaEvent } from "./api";
+import { LanguageSelect, Row, Section } from "./components";
+import {
+  clock,
+  meetingDate,
+  meetingLength,
+  statusLabel,
+} from "./meetingFormat";
+import type {
+  Language,
+  Meeting,
+  MeetingDetail,
+  MeetingList,
+  Speaker,
+} from "./types";
+
+interface Props {
+  language: Language;
+  onLanguageChange: (language: Language) => void;
+}
+
+export function Meetings({ language, onLanguageChange }: Props) {
+  const [list, setList] = useState<MeetingList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    api
+      .listMeetings()
+      .then(setList)
+      .catch((reason: unknown) => setError(errorMessage(reason)));
+  }, []);
+  useVocaEvent("voca://meetings", setList);
+
+  const run = async (action: Promise<unknown>) => {
+    try {
+      await action;
+      setError(null);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  };
+
+  if (openId !== null) {
+    return <MeetingView id={openId} onClose={() => setOpenId(null)} />;
+  }
+  if (!list) {
+    return error ? <p className="banner banner-error">{error}</p> : null;
+  }
+
+  const recording = list.meetings.find(
+    (meeting) => meeting.status.state === "recording",
+  );
+  // An error from this page is newer than one from the menu bar.
+  const shownError = error ?? list.error;
+
+  return (
+    <>
+      {shownError && <p className="banner banner-error">{shownError}</p>}
+      <Section title="Record a meeting">
+        {recording ? (
+          <RecordingRow
+            meeting={recording}
+            onStop={() => void run(api.stopMeeting())}
+          />
+        ) : (
+          <>
+            <Row
+              label="Language"
+              description="The language spoken in the meeting (also used for dictation)."
+            >
+              <LanguageSelect value={language} onChange={onLanguageChange} />
+            </Row>
+            <Row
+              label="Meeting notes"
+              description="Records your microphone until you stop it, then writes down who said what. Let everyone know you're recording."
+            >
+              <button
+                type="button"
+                className="primary"
+                disabled={starting}
+                onClick={() => {
+                  setStarting(true);
+                  void run(api.startMeeting()).finally(() =>
+                    setStarting(false),
+                  );
+                }}
+              >
+                {starting ? "Starting…" : "Start recording"}
+              </button>
+            </Row>
+          </>
+        )}
+      </Section>
+
+      <Section title="Meetings">
+        {list.meetings.length === 0 ? (
+          <p className="empty">Your meeting notes will show up here.</p>
+        ) : (
+          <ul className="meetings">
+            {list.meetings.map((meeting) => (
+              <MeetingRow
+                key={meeting.id}
+                meeting={meeting}
+                onOpen={() => setOpenId(meeting.id)}
+                onTranscribe={() => void run(api.transcribeMeeting(meeting.id))}
+                onDelete={() => void run(api.deleteMeeting(meeting.id))}
+              />
+            ))}
+          </ul>
+        )}
+      </Section>
+      <p className="page-note">
+        Recordings stay on this Mac until they are transcribed, then they are
+        deleted. Transcripts stay until you delete them.
+      </p>
+    </>
+  );
+}
+
+function RecordingRow({
+  meeting,
+  onStop,
+}: {
+  meeting: Meeting;
+  onStop: () => void;
+}) {
+  const now = useNow();
+  const elapsed = now === null ? 0 : (now - meeting.startedAtMs) / 1000;
+  return (
+    <Row
+      label={`Recording · ${clock(elapsed)}`}
+      description="Stop when the meeting ends. The menu bar shows the time while recording."
+    >
+      <span className="recording-dot" aria-hidden />
+      <button type="button" className="primary" onClick={onStop}>
+        Stop
+      </button>
+    </Row>
+  );
+}
+
+function MeetingRow({
+  meeting,
+  onOpen,
+  onTranscribe,
+  onDelete,
+}: {
+  meeting: Meeting;
+  onOpen: () => void;
+  onTranscribe: () => void;
+  onDelete: () => void;
+}) {
+  const { status } = meeting;
+  const canTranscribe =
+    status.state === "failed" || status.state === "interrupted";
+  const label = statusLabel(meeting);
+  const details = [
+    status.state === "recording"
+      ? null
+      : meetingLength(meeting.durationSeconds),
+    meeting.language.toUpperCase(),
+    label || null,
+  ].filter(Boolean);
+
+  return (
+    <li>
+      <div className="meeting-text">
+        {status.state === "done" ? (
+          <button type="button" className="link meeting-title" onClick={onOpen}>
+            {meetingDate(meeting.startedAtMs)}
+          </button>
+        ) : (
+          <span className="meeting-title">
+            {meetingDate(meeting.startedAtMs)}
+          </span>
+        )}
+        <span className="row-description">{details.join(" · ")}</span>
+        {status.state === "failed" && (
+          <span className="row-error">{status.message}</span>
+        )}
+      </div>
+      <div className="row-control">
+        {status.state === "done" && (
+          <button type="button" onClick={onOpen}>
+            Open
+          </button>
+        )}
+        {canTranscribe && (
+          <button type="button" onClick={onTranscribe}>
+            Transcribe
+          </button>
+        )}
+        {canTranscribe && <ConfirmButton onConfirm={onDelete} />}
+      </div>
+    </li>
+  );
+}
+
+function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
+  const [detail, setDetail] = useState<MeetingDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    api
+      .getMeeting(id)
+      .then(setDetail)
+      .catch((reason: unknown) => setError(errorMessage(reason)));
+  }, [id]);
+  // Deleted (say, from another window): back to the list.
+  useVocaEvent("voca://meetings", (list) => {
+    if (!list.meetings.some((meeting) => meeting.id === id)) onClose();
+  });
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const run = async (action: Promise<unknown>) => {
+    try {
+      await action;
+      setError(null);
+      return true;
+    } catch (reason) {
+      setError(errorMessage(reason));
+      return false;
+    }
+  };
+
+  const names = new Map(
+    detail?.speakers.map((speaker) => [speaker.key, speaker.name]),
+  );
+
+  return (
+    <>
+      <div className="meeting-header">
+        <button type="button" className="link" onClick={onClose}>
+          ← All meetings
+        </button>
+        {detail && (
+          <div className="meeting-actions">
+            <button
+              type="button"
+              onClick={() =>
+                void run(api.copyMeeting(id)).then((ok) => setCopied(ok))
+              }
+            >
+              {copied ? "Copied" : "Copy transcript"}
+            </button>
+            <ConfirmButton onConfirm={() => void run(api.deleteMeeting(id))} />
+          </div>
+        )}
+      </div>
+      {error && <p className="banner banner-error">{error}</p>}
+      {detail && (
+        <>
+          <h1 className="meeting-heading">
+            {meetingDate(detail.meeting.startedAtMs)}
+          </h1>
+          <p className="subtle meeting-subtitle">
+            {meetingLength(detail.meeting.durationSeconds)} ·{" "}
+            {detail.meeting.language.toUpperCase()}
+          </p>
+
+          {detail.speakers.length > 0 && (
+            <Section title="Speakers">
+              {detail.speakers.map((speaker) => (
+                <SpeakerName
+                  // Remounts with the saved name after each change.
+                  key={`${speaker.key}:${speaker.name}`}
+                  speaker={speaker}
+                  onRename={(name) =>
+                    void run(
+                      api.renameSpeaker(id, speaker.key, name).then(setDetail),
+                    )
+                  }
+                />
+              ))}
+            </Section>
+          )}
+
+          <Section title="Transcript">
+            {detail.paragraphs.length === 0 ? (
+              <p className="empty">
+                Nothing was said, or nothing was understood.
+              </p>
+            ) : (
+              <div className="transcript">
+                {detail.paragraphs.map((paragraph, index) => (
+                  <p key={index}>
+                    <span className="transcript-speaker">
+                      {names.get(paragraph.speaker) ?? paragraph.speaker}
+                    </span>
+                    <span className="transcript-time">{paragraph.time}</span>
+                    <br />
+                    {paragraph.text}
+                  </p>
+                ))}
+              </div>
+            )}
+          </Section>
+        </>
+      )}
+    </>
+  );
+}
+
+/** A speaker's name, edited in place. Saved on Enter or when leaving the field. */
+function SpeakerName({
+  speaker,
+  onRename,
+}: {
+  speaker: Speaker;
+  onRename: (name: string) => void;
+}) {
+  const [name, setName] = useState(speaker.name);
+  const save = () => {
+    if (name.trim() !== speaker.name) onRename(name);
+  };
+  return (
+    <Row
+      label={speaker.name}
+      description="Leave empty to go back to the number."
+    >
+      <input
+        className="text-input"
+        value={name}
+        maxLength={60}
+        spellCheck={false}
+        aria-label={`Name for ${speaker.name}`}
+        onChange={(event) => setName(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") save();
+        }}
+      />
+    </Row>
+  );
+}
+
+/** "Delete", then "Delete for good?" for a few seconds, so one stray click can't delete. */
+function ConfirmButton({ onConfirm }: { onConfirm: () => void }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const timer = setTimeout(() => setAsking(false), 3000);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  return (
+    <button
+      type="button"
+      className="danger"
+      onClick={() => {
+        if (asking) onConfirm();
+        setAsking(!asking);
+      }}
+    >
+      {asking ? "Delete for good?" : "Delete"}
+    </button>
+  );
+}
+
+/** The current time, updated every second; null until the first tick. */
+function useNow(): number | null {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, []);
+  return now;
+}
