@@ -384,8 +384,12 @@ mod watchdog {
             use crate::{app_state::AppState, macos::keyboard};
             use tauri::Manager;
 
-            let shortcut = app.state::<AppState>().shortcut.get()?;
-            let modifiers = keyboard::modifier_mask(shortcut.mods);
+            let active = &app.state::<AppState>().shortcut;
+            let modifiers = if active.is_fn() {
+                keyboard::FLAG_FN
+            } else {
+                keyboard::modifier_mask(active.get()?.mods)
+            };
             // Only trust the key state if it shows the shortcut held right now, just after the
             // press. Otherwise (no modifiers, or the state isn't readable) stay out of the way.
             if !keyboard::modifiers_held(modifiers) {

@@ -112,7 +112,7 @@ impl SettingsPatch {
     /// (say, a hand-edited server address) must not block an unrelated change like the language.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(shortcut) = &self.shortcut {
-            shortcut::parse(shortcut)?;
+            shortcut::validate(shortcut)?;
         }
         if let Some(url) = &self.server_url {
             validate_server_url(&normalize_server_url(url))?;

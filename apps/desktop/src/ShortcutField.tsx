@@ -1,10 +1,11 @@
-// Click, then press a key combination. The global shortcut is paused while recording,
-// otherwise pressing the current shortcut would start a dictation instead.
+// Click, then press a key combination; or (on macOS) choose holding Fn. The global shortcut is
+// paused while recording, otherwise pressing the current shortcut would start a dictation.
 
 import { useEffect, useRef, useState } from "react";
 
 import { api, errorMessage } from "./api";
 import {
+  FN,
   acceleratorFromEvent,
   formatAccelerator,
   isTypingSafe,
@@ -13,9 +14,11 @@ import {
 interface Props {
   value: string;
   onChange: (accelerator: string) => Promise<unknown>;
+  /** Offer holding Fn (macOS only). */
+  allowFn?: boolean;
 }
 
-export function ShortcutField({ value, onChange }: Props) {
+export function ShortcutField({ value, onChange, allowFn = false }: Props) {
   const [recording, setRecording] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const field = useRef<HTMLDivElement>(null);
@@ -95,6 +98,16 @@ export function ShortcutField({ value, onChange }: Props) {
       >
         {recording ? "Press shortcut…" : formatAccelerator(value)}
       </button>
+      {allowFn && value !== FN && !recording && (
+        // The page never sees Fn pressed on its own, so it's chosen with a button.
+        <button
+          type="button"
+          className="link"
+          onClick={() => void onChange(FN)}
+        >
+          Use Fn
+        </button>
+      )}
       {hint && <span className="hint">{hint}</span>}
     </div>
   );

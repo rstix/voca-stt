@@ -100,6 +100,11 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Change the shortcut in Settings (click the field, press e.g. ⌥⌘D) | The new shortcut works and the old one doesn't. Pressing the shortcut while the field is recording doesn't start a dictation. |
 | Click the shortcut field, then click somewhere else in the window | The field goes back to the old shortcut, which still works. |
 | Pick a shortcut another app already uses | A readable error; the old shortcut keeps working. |
+| System Settings → Keyboard → "Press 🌐 key to" → Do Nothing. Then Settings → Shortcut → **Use Fn** | The field shows "Fn (🌐)". Hold Fn, speak, release: the text is pasted, as with ⌃⌥Space. ⌃⌥Space no longer dictates. |
+| With Fn chosen: Fn+⌫ (forward delete) or Fn+← in a text field | Works as usual; no dictation starts (a brief pill may flash). |
+| With Fn chosen: hold Fn for a few seconds of dictation and accidentally press a key | The dictation still completes. |
+| With Fn chosen, Accessibility turned off, relaunch Voca | A readable error asks for Accessibility; Fn does nothing until it's allowed and Fn is chosen again. |
+| Click the shortcut field and press ⌃⌥Space again | Back to the key combination; Fn no longer dictates. |
 | Hold the shortcut, then release ⌃ and ⌥ before Space | Recording stops within about 0.3 s (stuck-key watchdog). |
 | Use AirPods or another Bluetooth mic | Note whether the first words are cut off (the Bluetooth mic takes time to start). |
 | Quit from the menu bar | The app exits. |
