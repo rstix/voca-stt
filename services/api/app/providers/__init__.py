@@ -15,6 +15,26 @@ class Transcript:
     text: str
 
 
+@dataclass(frozen=True)
+class Segment:
+    """One stretch of speech in a meeting."""
+
+    start: float
+    end: float
+    # 0: the person recording (their microphone). 1: everyone else (their computer's audio).
+    channel: int
+    # Who spoke within the channel, numbered from 0 by the speech service.
+    speaker: int
+    text: str
+
+
+@dataclass(frozen=True)
+class MeetingTranscript:
+    segments: list[Segment]
+    # The length the speech service measured (and bills).
+    seconds: float
+
+
 class ProviderError(Exception):
     """A provider failure, with a message meant for the person dictating."""
 
@@ -34,6 +54,13 @@ class SpeechProvider(Protocol):
 
     async def transcribe(self, audio: bytes, *, language: str, seconds: float) -> Transcript:
         """Transcribes a WAV recording. Raises ProviderError on failure."""
+        ...
+
+    async def transcribe_meeting(
+        self, audio: bytes, *, content_type: str, language: str, seconds: float
+    ) -> MeetingTranscript:
+        """Transcribes a meeting (FLAC or WAV, one channel per side) with speakers told apart.
+        Raises ProviderError on failure."""
         ...
 
     async def warmup(self) -> None:

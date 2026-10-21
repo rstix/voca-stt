@@ -180,3 +180,69 @@ def test_warmup_failures_are_ignored(caplog):
     asyncio.run(provider_with(handler).warmup())  # doesn't raise
     assert "Deepgram warmup failed: ConnectError" in caplog.text
     assert "dg-secret" not in caplog.text
+
+
+def meeting(provider: DeepgramProvider, seconds: float = 120.0):
+    return asyncio.run(
+        provider.transcribe_meeting(
+            b"fLaC...", content_type="audio/flac", language="cs", seconds=seconds
+        )
+    )
+
+
+def test_meetings_ask_for_channels_speakers_and_utterances():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "metadata": {"request_id": "m1", "duration": 125.5},
+                "results": {
+                    "channels": [],
+                    "utterances": [
+                        {"start": 4.0, "end": 6.0, "channel": 1, "speaker": 1, "transcript": "Jo."},
+                        {
+                            "start": 0.5,
+                            "end": 2.0,
+                            "channel": 0,
+                            "speaker": 0,
+                            "transcript": " Ahoj. ",
+                        },
+                        {"start": 6.5, "end": 7.0, "channel": 1, "speaker": 0, "transcript": ""},
+                    ],
+                },
+            },
+        )
+
+    result = meeting(provider_with(handler))
+    query = seen[0].url.params
+    assert query["multichannel"] == "true"
+    assert query["diarize"] == "true"
+    assert query["utterances"] == "true"
+    assert query["language"] == "cs"
+    assert seen[0].headers["content-type"] == "audio/flac"
+    # In time order, trimmed, empty ones dropped; the length Deepgram measured.
+    assert [(s.start, s.channel, s.speaker, s.text) for s in result.segments] == [
+        (0.5, 0, 0, "Ahoj."),
+        (4.0, 1, 1, "Jo."),
+    ]
+    assert result.seconds == 125.5
+
+
+def test_a_silent_meeting_has_no_segments():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"metadata": {}, "results": {"channels": []}})
+
+    result = meeting(provider_with(handler), seconds=30.0)
+    assert (result.segments, result.seconds) == ([], 30.0)
+
+
+def test_an_odd_meeting_answer_is_an_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"results": {"utterances": [{"start": 1}]}})
+
+    with pytest.raises(ProviderError) as caught:
+        meeting(provider_with(handler))
+    assert caught.value.status == 502

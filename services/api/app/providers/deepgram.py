@@ -9,7 +9,7 @@ import time
 
 import httpx2 as httpx
 
-from . import ProviderError, Transcript
+from . import MeetingTranscript, ProviderError, Segment, Transcript
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +17,8 @@ DEFAULT_BASE_URL = "https://api.deepgram.com"
 # Keep an idle connection to Deepgram open this long (httpx's default is 5 s), so a dictation
 # that follows a warmup, or another dictation, doesn't wait for a new connection.
 KEEPALIVE_SECONDS = 60.0
+# Meetings are long: Deepgram may need a few minutes for a couple of hours of audio.
+MEETING_TIMEOUT = httpx.Timeout(900.0, connect=10.0)
 # At most one warmup request in this many seconds, however often clients ask.
 WARMUP_INTERVAL_SECONDS = 10.0
 
@@ -62,10 +64,39 @@ class DeepgramProvider:
 
     async def transcribe(self, audio: bytes, *, language: str, seconds: float) -> Transcript:
         params = {"model": self._model, "language": language, "smart_format": "true"}
-        headers = {"Authorization": f"Token {self._api_key}", "Content-Type": "audio/wav"}
+        response = await self._listen(audio, "audio/wav", params)
+        return Transcript(text=_transcript_text(response))
+
+    async def transcribe_meeting(
+        self, audio: bytes, *, content_type: str, language: str, seconds: float
+    ) -> MeetingTranscript:
+        params = {
+            "model": self._model,
+            "language": language,
+            "smart_format": "true",
+            # One channel per side (you, everyone else), speakers told apart within each, and
+            # the text split into utterances with times.
+            "multichannel": "true",
+            "diarize": "true",
+            "utterances": "true",
+        }
+        response = await self._listen(audio, content_type, params, timeout=MEETING_TIMEOUT)
+        return _meeting_transcript(response, fallback_seconds=seconds)
+
+    async def _listen(
+        self,
+        audio: bytes,
+        content_type: str,
+        params: dict[str, str],
+        timeout: httpx.Timeout | None = None,
+    ) -> httpx.Response:
+        """Sends a recording to /v1/listen. Raises ProviderError with a message for the person
+        dictating if Deepgram can't be reached or refuses it."""
+        headers = {"Authorization": f"Token {self._api_key}", "Content-Type": content_type}
+        options = {"timeout": timeout} if timeout else {}
         try:
             response = await self._client.post(
-                self._url, params=params, headers=headers, content=audio
+                self._url, params=params, headers=headers, content=audio, **options
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as error:
             # The request never reached Deepgram, so sending it again is safe.
@@ -93,7 +124,7 @@ class DeepgramProvider:
 
         if response.status_code != 200:
             raise _error_for(response)
-        return Transcript(text=_transcript_text(response))
+        return response
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -109,6 +140,31 @@ def _transcript_text(response: httpx.Response) -> str:
         raise ProviderError(
             "Deepgram sent an unexpected answer. Try again.", status=502, retryable=False
         ) from error
+
+
+def _meeting_transcript(response: httpx.Response, *, fallback_seconds: float) -> MeetingTranscript:
+    """Turns Deepgram's utterances into segments, in time order. Each utterance carries its
+    channel and (with diarize) its speaker."""
+    try:
+        body = response.json()
+        segments = [
+            Segment(
+                start=float(utterance["start"]),
+                end=float(utterance["end"]),
+                channel=int(utterance.get("channel", 0)),
+                speaker=int(utterance.get("speaker", 0)),
+                text=str(utterance["transcript"]).strip(),
+            )
+            for utterance in body["results"].get("utterances") or []
+        ]
+        seconds = float(body.get("metadata", {}).get("duration", fallback_seconds))
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        log.error("Unexpected Deepgram response shape (request %s)", _request_id(response))
+        raise ProviderError(
+            "Deepgram sent an unexpected answer. Try again.", status=502, retryable=False
+        ) from error
+    segments = sorted((s for s in segments if s.text), key=lambda s: (s.start, s.channel))
+    return MeetingTranscript(segments=segments, seconds=seconds)
 
 
 def _error_for(response: httpx.Response) -> ProviderError:
