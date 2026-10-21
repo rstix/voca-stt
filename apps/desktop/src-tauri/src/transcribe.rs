@@ -34,6 +34,7 @@ const SILENCE_DBFS: f32 = -60.0;
 const SILENCE_MESSAGE: &str =
     "No sound from the mic. Check Voca's microphone permission and the input volume.";
 const RETRY_DELAY: Duration = Duration::from_millis(600);
+const WARM_UP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Where to send recordings, and the person's access token.
 #[derive(Debug, Clone)]
@@ -94,6 +95,34 @@ pub fn transcribe(clip: &AudioClip, language: Language, server: &Server) -> Resu
         Err(message) => log::warn!("Transcription failed: {message}"),
     }
     result.map(|transcription| transcription.text)
+}
+
+/// Tells the server that a recording is on its way, so it can open its connection to Deepgram
+/// while the user is still speaking. This also opens (and keeps) this app's connection to the
+/// server. Best effort: failures are only logged, and the transcription reports real problems.
+pub fn warm_up(server: &Server) {
+    let Some(token) = server.token.as_deref() else {
+        return;
+    };
+    if settings::validate_server_url(&server.url).is_err() {
+        return;
+    }
+    let result = client()
+        .map_err(|failure| failure.message)
+        .and_then(|client| {
+            client
+                .post(format!("{}/v1/warmup", server.url))
+                .bearer_auth(token)
+                .timeout(WARM_UP_TIMEOUT)
+                .send()
+                .map_err(|err| err.to_string())
+        });
+    match result {
+        Ok(response) if response.status().is_success() => log::debug!("Server warmed up"),
+        // An older server without /v1/warmup answers 404, which is fine.
+        Ok(response) => log::debug!("Server warmup answered {}", response.status()),
+        Err(err) => log::debug!("Server warmup failed: {err}"),
+    }
 }
 
 /// Checks the server address and token, for the "Test connection" button.
@@ -487,6 +516,27 @@ mod tests {
         };
         let error = transcribe(&speech(), Language::En, &no_token).unwrap_err();
         assert!(error.contains("access token"));
+    }
+
+    #[test]
+    fn warm_up_tells_the_server_a_recording_is_coming() {
+        let (url, received) = stub_server(vec![(204, "")]);
+        warm_up(&server(url));
+        let (head, _body) = received.recv().unwrap();
+        assert!(head.starts_with("POST /v1/warmup "));
+        assert!(
+            head.to_lowercase()
+                .contains("authorization: bearer voca_test")
+        );
+    }
+
+    #[test]
+    fn warm_up_never_sends_the_token_where_it_shouldnt() {
+        // No token, or plain http to another machine: nothing is sent (and nothing fails).
+        let (url, received) = stub_server(vec![(204, "")]);
+        warm_up(&Server { url, token: None });
+        warm_up(&server("http://example.com".into()));
+        assert!(received.try_recv().is_err());
     }
 
     #[test]

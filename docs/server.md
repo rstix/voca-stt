@@ -58,6 +58,11 @@ twice. For the same reason those still count against the daily limit.
 | `daily_limit` (429) | Used `VOCA_DAILY_LIMIT_MINUTES` today, or the recording is longer than what's left (resets at midnight UTC) |
 | `provider_error` (422/502/503/504) | Deepgram refused, failed or was unreachable; the message says which |
 
+`POST /v1/warmup` (answers 204) is sent by the app when someone presses the shortcut. The server
+then opens its connection to Deepgram while they're still speaking, and keeps it open for a
+minute, so the transcription doesn't wait for a new connection. It sends at most one request
+to Deepgram every 10 seconds for this (a free one: listing projects), however often it's called.
+
 `GET /v1/me` reports who a token belongs to and today's usage. The app's "Test connection" uses
 it. `GET /health` needs no token.
 
@@ -70,6 +75,7 @@ All settings come from environment variables, or from `.env` in `services/api`:
 | `VOCA_PROVIDER` | `deepgram` | `deepgram`, or `fake` for testing without a key |
 | `DEEPGRAM_API_KEY` | (none) | Required for `deepgram` |
 | `DEEPGRAM_MODEL` | `nova-3` | Deepgram model |
+| `DEEPGRAM_BASE_URL` | `https://api.deepgram.com` | `https://api.eu.deepgram.com` uses Deepgram's EU servers: closer to Europe, and the audio stays in the EU |
 | `VOCA_TOKENS` | (none) | `name:sha256` entries, comma-separated; create with `voca-api token <name>` |
 | `VOCA_DAILY_LIMIT_MINUTES` | `60` | Minutes of audio per person per day |
 | `VOCA_REQUESTS_PER_MINUTE` | `30` | Dictations per person per minute |

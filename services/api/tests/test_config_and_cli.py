@@ -19,6 +19,12 @@ def test_deepgram_needs_a_key():
     assert "dg-key" not in repr(settings)
 
 
+def test_deepgram_address_must_use_https():
+    with pytest.raises(ValidationError, match="DEEPGRAM_BASE_URL must start with https"):
+        make_settings(deepgram_base_url="http://api.deepgram.com")
+    assert make_settings(deepgram_base_url="https://api.eu.deepgram.com").deepgram_base_url
+
+
 def test_tokens_must_be_configured_and_well_formed():
     with pytest.raises(ValidationError, match="VOCA_TOKENS is empty"):
         make_settings(tokens="")

@@ -75,6 +75,7 @@ Then paste your token in Voca Settings → Transcription and follow
 2. ✅ **Transcription**. A FastAPI service with a token and daily limit per person,
    Deepgram Nova-3 transcribing each recording after release, and a provider interface so other
    speech services can be swapped in.
-3. **Polished dictation loop** (in progress). Done: the first-run setup guide, and retrying a
-   failed dictation. Next: a faster first transcription. Later, optionally: streaming.
+3. **Polished dictation loop** (in progress). Done: the first-run setup guide, retrying a failed
+   dictation, and warming up connections while you speak (a faster first transcription).
+   Later, optionally: streaming.
 4. **Reliability and sharing.** Signing and notarization, deployment, sharing with friends.

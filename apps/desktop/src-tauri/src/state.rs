@@ -144,6 +144,9 @@ pub enum Effect {
     StartAudio {
         session: SessionId,
     },
+    /// Get the Voca server (and its connection to Deepgram) ready while the user speaks, so the
+    /// transcription doesn't have to wait for connections to open.
+    WarmUpServer,
     /// Stop the microphone and deliver the recording as [`Event::AudioCaptured`].
     FinishAudio {
         session: SessionId,
@@ -231,7 +234,8 @@ impl Machine {
                         language,
                         started_at: at,
                     },
-                    vec![StartAudio { session }],
+                    // The microphone first: nothing may delay it.
+                    vec![StartAudio { session }, WarmUpServer],
                 )
             }
 
@@ -512,7 +516,10 @@ mod tests {
             language: Language::Cs,
             at: t0,
         });
-        assert_eq!(effects, vec![Effect::StartAudio { session: 1 }]);
+        assert_eq!(
+            effects,
+            vec![Effect::StartAudio { session: 1 }, Effect::WarmUpServer]
+        );
         assert_eq!(
             machine.state(),
             &State::Recording {
@@ -788,7 +795,10 @@ mod tests {
             language: EN,
             at: t0,
         });
-        assert_eq!(effects, vec![Effect::StartAudio { session: 2 }]);
+        assert_eq!(
+            effects,
+            vec![Effect::StartAudio { session: 2 }, Effect::WarmUpServer]
+        );
     }
 
     #[test]

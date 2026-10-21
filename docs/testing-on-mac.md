@@ -115,6 +115,8 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | Dictate in Czech (language: Čeština) | Czech text with diacritics. Note the quality, and whether English words mixed in come out right. |
 | Start speaking the moment you press | Note whether the first word is missing. The log line "Microphone delivered audio N ms after the shortcut" says how long the mic took. |
 | Long dictation (1–2 minutes) | Works; "Transcribing…" lasts a few seconds. |
+| Restart the server, wait a minute, dictate a sentence; then another one a minute later | Both appear about as fast. Compare "Transcribed … in N ms" in the app's log (the first one used to take about 1.5 s longer). The server's terminal shows `POST /v1/warmup` right before each transcription. |
+| Optional: set `DEEPGRAM_BASE_URL=https://api.eu.deepgram.com` in `.env`, restart, dictate in English and Czech | Same quality. Note whether "Transcribed … in N ms" gets lower. |
 | Stop the server (Ctrl+C), dictate a sentence | Pill: "Can't reach the Voca server at http://127.0.0.1:8787. Is it running?" |
 | Open the menu-bar menu | **Retry Last Dictation** is enabled. |
 | Start the server again, click into a text field, menu bar → **Retry Last Dictation** | The pill shows "Transcribing…", and the sentence from before is pasted. Retry Last Dictation is greyed out again. |
