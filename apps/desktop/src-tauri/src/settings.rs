@@ -89,7 +89,7 @@ pub fn validate_server_url(url: &str) -> Result<(), String> {
 }
 
 /// Trims spaces and trailing slashes, so `https://x/` and `https://x` are the same server.
-fn normalize_server_url(url: &str) -> String {
+pub fn normalize_server_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 

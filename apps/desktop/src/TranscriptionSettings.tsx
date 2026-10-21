@@ -83,10 +83,13 @@ export function TranscriptionSettings({
 
   const saveToken = async (event: FormEvent) => {
     event.preventDefault();
+    // An invite code (voca://…) also sets the server address, replacing any unsaved edit.
+    const isInvite = token.trim().startsWith("voca://");
     try {
       onAccessTokenChange(await api.setAccessToken(token));
       setToken("");
       setTokenError(null);
+      if (isInvite) setDraft(null);
     } catch (reason) {
       setTokenError(errorMessage(reason));
       return;
@@ -166,8 +169,8 @@ export function TranscriptionSettings({
           <span className="row-label">Access token</span>
           <span className="row-description">
             {hasAccessToken
-              ? "Saved on this Mac. Paste a new one to replace it."
-              : "Ask whoever runs the server for one (voca-api token <name>)."}
+              ? "Saved on this Mac. Paste a new token or invite code to replace it."
+              : "Paste the invite code or access token you were given."}
           </span>
           {tokenError && <span className="row-error">{tokenError}</span>}
         </div>
@@ -179,7 +182,7 @@ export function TranscriptionSettings({
             className="text-input token-input"
             type="password"
             value={token}
-            placeholder={hasAccessToken ? "••••••••" : "voca_…"}
+            placeholder={hasAccessToken ? "••••••••" : "voca://… or voca_…"}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => setToken(event.target.value)}
@@ -203,7 +206,7 @@ export function TranscriptionSettings({
             {check.state === "idle" && "Check the address and token."}
             {check.state === "checking" && "Checking…"}
             {check.state === "ok" &&
-              `Connected as ${check.account.user} · ${check.account.minutesUsedToday} of ${check.account.dailyLimitMinutes} minutes used today`}
+              `Connected to ${hostOf(serverUrl)} as ${check.account.user} · ${check.account.minutesUsedToday} of ${check.account.dailyLimitMinutes} minutes used today`}
             {check.state === "failed" && check.message}
           </span>
         </div>
@@ -219,4 +222,13 @@ export function TranscriptionSettings({
       </div>
     </>
   );
+}
+
+/** "voca.example.com" for "https://voca.example.com", so it's clear which server answered. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

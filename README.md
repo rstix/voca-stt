@@ -61,6 +61,10 @@ pnpm tauri build --bundles app   # builds src-tauri/target/release/bundle/macos/
 Then paste your token in Voca Settings → Transcription and follow
 [docs/testing-on-mac.md](docs/testing-on-mac.md).
 
+To share Voca with friends, the server runs as a container on a host with HTTPS, and each friend
+gets an invite code to paste into Voca. See "Hosting it for friends" in
+[docs/server.md](docs/server.md).
+
 ## Docs
 
 - [Architecture and decisions](docs/architecture.md)
@@ -78,4 +82,5 @@ Then paste your token in Voca Settings → Transcription and follow
 3. **Polished dictation loop** (in progress). Done: the first-run setup guide, retrying a failed
    dictation, and warming up connections while you speak (a faster first transcription).
    Later, optionally: streaming.
-4. **Reliability and sharing.** Signing and notarization, deployment, sharing with friends.
+4. **Reliability and sharing** (in progress). Done: a container image for the server, and
+   invite codes. Next: choosing a host and deploying, then signing and notarizing the app.

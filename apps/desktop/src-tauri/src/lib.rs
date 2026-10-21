@@ -14,6 +14,7 @@ mod commands;
 mod controller;
 mod history;
 mod insert;
+mod invite;
 #[cfg(target_os = "macos")]
 mod macos;
 mod permissions;

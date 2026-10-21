@@ -102,8 +102,8 @@ export function Setup({
 
       <Section title="2. Your Voca server" done={steps.server}>
         <p className="card-note">
-          Using someone else&apos;s server? Ask them for its address and an
-          access token. Voca checks the connection when you save the token.
+          Got an invite code? Paste it as the access token: it fills in the
+          address too. Voca checks the connection when you save it.
         </p>
         <TranscriptionSettings
           serverUrl={settings.serverUrl}

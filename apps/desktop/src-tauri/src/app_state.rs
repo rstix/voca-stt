@@ -22,6 +22,7 @@ use crate::{
     controller::Controller,
     history::{Entry, History},
     insert::{self, InsertOptions},
+    invite,
     settings::{Language, Settings, SettingsPatch},
     shortcut::{self, ActiveShortcut},
     state::StateView,
@@ -155,13 +156,35 @@ pub fn has_access_token(app: &AppHandle) -> bool {
         .is_some()
 }
 
-/// Saves (or, if empty, removes) the access token. Returns whether one is now set.
-pub fn set_access_token(app: &AppHandle, token: &str) -> Result<bool, String> {
+/// Checks a pasted token. `None` means empty (remove the token).
+pub fn validated_access_token(token: &str) -> Result<Option<String>, String> {
     let token = token.trim();
     if token.chars().any(char::is_whitespace) || token.len() > 200 {
         return Err("That doesn't look like an access token. Paste it again.".to_string());
     }
-    let token = (!token.is_empty()).then(|| token.to_string());
+    Ok((!token.is_empty()).then(|| token.to_string()))
+}
+
+/// Uses an invite code: saves its token, then its server address.
+///
+/// Both are checked before anything is saved. The token is saved first: if saving the address
+/// then failed, the new token would go to the old server, never the old token to the new one.
+pub fn apply_invite(app: &AppHandle, code: &str) -> Result<(), String> {
+    let invite = invite::parse(code)?;
+    let patch = SettingsPatch {
+        server_url: Some(invite.server_url),
+        ..SettingsPatch::default()
+    };
+    patch.validate()?;
+    set_access_token(app, &invite.token)?;
+    update_settings(app, patch)?;
+    log::info!("Invite code used");
+    Ok(())
+}
+
+/// Saves (or, if empty, removes) the access token. Returns whether one is now set.
+pub fn set_access_token(app: &AppHandle, token: &str) -> Result<bool, String> {
+    let token = validated_access_token(token)?;
     let state = app.state::<AppState>();
     // Held while writing, so two quick saves can't leave the file and memory disagreeing.
     let mut current = state.access_token.lock().unwrap();
