@@ -20,5 +20,8 @@ class FakeProvider:
         sentence = _SENTENCES.get(language, _SENTENCES["en"])
         return Transcript(text=f"{sentence} ({seconds:.1f} s)")
 
+    async def warmup(self) -> None:
+        return None
+
     async def aclose(self) -> None:
         return None

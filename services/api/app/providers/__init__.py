@@ -36,6 +36,11 @@ class SpeechProvider(Protocol):
         """Transcribes a WAV recording. Raises ProviderError on failure."""
         ...
 
+    async def warmup(self) -> None:
+        """Gets ready for a transcription that is about to arrive (someone started dictating),
+        e.g. by opening the connection to the service. Never raises."""
+        ...
+
     async def aclose(self) -> None: ...
 
 
@@ -51,4 +56,5 @@ def create_provider(settings: Settings) -> SpeechProvider:
     return DeepgramProvider(
         api_key=settings.deepgram_api_key.get_secret_value(),
         model=settings.deepgram_model,
+        base_url=settings.deepgram_base_url,
     )

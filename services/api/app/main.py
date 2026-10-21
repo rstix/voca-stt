@@ -85,6 +85,12 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.post("/v1/warmup", status_code=204)
+    async def warmup(user: User) -> None:
+        """The app calls this when someone starts dictating, so the connection to the speech
+        service is ready by the time the recording arrives. Answers 204 either way."""
+        await provider.warmup()
+
     @app.get("/v1/me", response_model=MeResponse)
     def me(user: User) -> MeResponse:
         return MeResponse(

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 
 import httpx2 as httpx
 import pytest
@@ -10,9 +11,9 @@ from app.providers.deepgram import DeepgramProvider
 AUDIO = b"RIFF....WAVE fake bytes"
 
 
-def provider_with(handler) -> DeepgramProvider:
+def provider_with(handler, **options) -> DeepgramProvider:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return DeepgramProvider(api_key="dg-secret", model="nova-3", client=client)
+    return DeepgramProvider(api_key="dg-secret", model="nova-3", client=client, **options)
 
 
 def transcribe(provider: DeepgramProvider, language: str = "cs") -> str:
@@ -133,3 +134,49 @@ def test_error_details_are_logged_without_the_key(caplog):
     assert "req-1" in caplog.text
     assert "dg-secret" not in caplog.text
     assert json.dumps(deepgram_answer("x"))  # helper stays serialisable
+
+
+def test_uses_the_configured_region():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=deepgram_answer("Ahoj."))
+
+    provider = provider_with(handler, base_url="https://api.eu.deepgram.com/")
+    assert transcribe(provider) == "Ahoj."
+    assert str(seen[0].url).startswith("https://api.eu.deepgram.com/v1/listen?")
+
+
+def test_warmup_opens_the_connection_at_most_every_few_seconds(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"projects": []})
+
+    now = [1000.0]
+    monkeypatch.setattr("app.providers.deepgram.time.monotonic", lambda: now[0])
+    provider = provider_with(handler)
+
+    asyncio.run(provider.warmup())
+    assert [(r.method, r.url.path) for r in seen] == [("GET", "/v1/projects")]
+    assert seen[0].headers["authorization"] == "Token dg-secret"
+
+    now[0] += 3  # someone else starts dictating right away: no second request
+    asyncio.run(provider.warmup())
+    assert len(seen) == 1
+
+    now[0] += 10
+    asyncio.run(provider.warmup())
+    assert len(seen) == 2
+
+
+def test_warmup_failures_are_ignored(caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    caplog.set_level(logging.INFO)
+    asyncio.run(provider_with(handler).warmup())  # doesn't raise
+    assert "Deepgram warmup failed: ConnectError" in caplog.text
+    assert "dg-secret" not in caplog.text

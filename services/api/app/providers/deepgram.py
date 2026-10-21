@@ -5,6 +5,7 @@ are logged; the person dictating gets a short message saying what to do.
 """
 
 import logging
+import time
 
 import httpx2 as httpx
 
@@ -13,6 +14,11 @@ from . import ProviderError, Transcript
 log = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.deepgram.com"
+# Keep an idle connection to Deepgram open this long (httpx's default is 5 s), so a dictation
+# that follows a warmup, or another dictation, doesn't wait for a new connection.
+KEEPALIVE_SECONDS = 60.0
+# At most one warmup request in this many seconds, however often clients ask.
+WARMUP_INTERVAL_SECONDS = 10.0
 
 
 class DeepgramProvider:
@@ -29,7 +35,30 @@ class DeepgramProvider:
         self._api_key = api_key
         self._model = model
         self._url = f"{base_url.rstrip('/')}/v1/listen"
-        self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
+        # A cheap, authenticated request that opens (and so warms) the connection.
+        self._warmup_url = f"{base_url.rstrip('/')}/v1/projects"
+        self._last_warmup: float | None = None
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=10.0),
+            limits=httpx.Limits(keepalive_expiry=KEEPALIVE_SECONDS),
+        )
+
+    async def warmup(self) -> None:
+        """Opens the connection to Deepgram (DNS, TCP and TLS) while the person is still
+        speaking, so the transcription that follows can reuse it."""
+        now = time.monotonic()
+        if self._last_warmup is not None and now - self._last_warmup < WARMUP_INTERVAL_SECONDS:
+            return
+        self._last_warmup = now
+        try:
+            await self._client.get(
+                self._warmup_url,
+                headers={"Authorization": f"Token {self._api_key}"},
+                timeout=5.0,
+            )
+        except httpx.HTTPError as error:
+            # Not a problem by itself: the transcription will connect, or report the failure.
+            log.info("Deepgram warmup failed: %s", type(error).__name__)
 
     async def transcribe(self, audio: bytes, *, language: str, seconds: float) -> Transcript:
         params = {"model": self._model, "language": language, "smart_format": "true"}

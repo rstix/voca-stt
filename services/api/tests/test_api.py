@@ -32,12 +32,16 @@ class RecordingProvider:
     def __init__(self, error: ProviderError | None = None):
         self.error = error
         self.calls: list[dict] = []
+        self.warmups = 0
 
     async def transcribe(self, audio: bytes, *, language: str, seconds: float) -> Transcript:
         self.calls.append({"bytes": len(audio), "language": language, "seconds": seconds})
         if self.error:
             raise self.error
         return Transcript(text="  hello there  ")
+
+    async def warmup(self) -> None:
+        self.warmups += 1
 
     async def aclose(self) -> None:
         return None
@@ -219,6 +223,22 @@ def test_remaining_time_is_rounded_down():
     assert limits._duration(60) == "1 minute"
     assert limits._duration(149.9) == "2.4 minutes"
     assert limits._duration(3600) == "60 minutes"
+
+
+def test_warmup_readies_the_provider_for_signed_in_users():
+    provider = RecordingProvider()
+    settings = make_settings(requests_per_minute=1)
+    with TestClient(create_app(settings, provider)) as client:
+        assert client.post("/v1/warmup").status_code == 401
+        assert provider.warmups == 0
+
+        response = client.post("/v1/warmup", headers=auth())
+        assert response.status_code == 204
+        assert response.content == b""
+        assert provider.warmups == 1
+        # Warmups don't use up the dictation limits.
+        assert post_recording(client, make_wav(1.0)).status_code == 200
+        assert client.get("/v1/me", headers=auth()).json()["minutesUsedToday"] == 0.0
 
 
 def test_dictated_text_never_reaches_the_logs(caplog):

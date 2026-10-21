@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     provider: Literal["deepgram", "fake"] = "deepgram"
     deepgram_api_key: SecretStr | None = Field(default=None, validation_alias="DEEPGRAM_API_KEY")
     deepgram_model: str = Field(default="nova-3", validation_alias="DEEPGRAM_MODEL")
+    # https://api.eu.deepgram.com keeps audio in the EU, and is closer for people in Europe.
+    deepgram_base_url: str = Field(
+        default="https://api.deepgram.com", validation_alias="DEEPGRAM_BASE_URL"
+    )
 
     # Who may use the server: comma-separated "name:sha256-of-token" pairs.
     # Create entries with `uv run voca-api token <name>`.
@@ -40,6 +44,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DEEPGRAM_API_KEY is not set. Add it to .env, or set VOCA_PROVIDER=fake to test "
                 "without Deepgram."
+            )
+        if not self.deepgram_base_url.startswith("https://"):
+            raise ValueError(
+                "DEEPGRAM_BASE_URL must start with https://, e.g. https://api.eu.deepgram.com."
             )
         self.token_hashes()  # fail at startup, not on the first request
         return self

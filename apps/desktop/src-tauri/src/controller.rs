@@ -225,6 +225,10 @@ impl Worker {
     fn execute(&mut self, effect: Effect, queue: &mut VecDeque<Event>) {
         match effect {
             Effect::StartAudio { session } => self.start_audio(session, queue),
+            Effect::WarmUpServer => {
+                let server = app_state::server(&self.app);
+                thread::spawn(move || transcribe::warm_up(&server));
+            }
             Effect::FinishAudio { session } => {
                 let event = match self.take_recorder(session).map(Recorder::stop) {
                     Some(Ok(clip)) => {
