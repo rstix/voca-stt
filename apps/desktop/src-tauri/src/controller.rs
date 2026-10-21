@@ -56,6 +56,7 @@ impl Controller {
             clear_at: None,
             watchdog: None,
             published: StateView::Idle,
+            published_retry: false,
         };
         thread::Builder::new()
             .name("voca-controller".into())
@@ -92,6 +93,8 @@ struct Worker {
     clear_at: Option<(SessionId, Instant)>,
     watchdog: Option<watchdog::Watchdog>,
     published: StateView,
+    /// Whether the menu currently offers "Retry Last Dictation".
+    published_retry: bool,
 }
 
 impl Worker {
@@ -190,6 +193,19 @@ impl Worker {
 
     /// Sends the state to the UI when it changes, and shows or hides the indicator.
     fn publish(&mut self) {
+        let can_retry = self.machine.can_retry();
+        if can_retry != self.published_retry {
+            self.published_retry = can_retry;
+            log::info!(
+                "Last recording {} retried",
+                if can_retry {
+                    "can be"
+                } else {
+                    "can no longer be"
+                }
+            );
+            app_state::set_retry_available(&self.app, can_retry);
+        }
         let view = StateView::from(self.machine.state());
         if view == self.published {
             return;
@@ -242,7 +258,12 @@ impl Worker {
                     let result = guarded(|| transcribe::transcribe(&clip, language, &server));
                     let event = match result {
                         Ok(text) => Event::TranscriptReady { session, text },
-                        Err(message) => Event::TranscriptFailed { session, message },
+                        // Hand the recording back, so "Retry Last Dictation" can send it again.
+                        Err(message) => Event::TranscriptFailed {
+                            session,
+                            message,
+                            clip: (!transcribe::is_silent(&clip)).then_some(clip),
+                        },
                     };
                     let _ = sender.send(Message::Event(event));
                 });

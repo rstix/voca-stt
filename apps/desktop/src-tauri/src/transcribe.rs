@@ -51,8 +51,13 @@ pub struct Account {
     pub daily_limit_minutes: f64,
 }
 
+/// Whether a recording is silent, so uploading (or retrying) it can't help.
+pub fn is_silent(clip: &AudioClip) -> bool {
+    clip.peak_dbfs() < SILENCE_DBFS
+}
+
 pub fn transcribe(clip: &AudioClip, language: Language, server: &Server) -> Result<String, String> {
-    if clip.peak_dbfs() < SILENCE_DBFS {
+    if is_silent(clip) {
         log::info!("Recording is silent; not uploading");
         return Err(SILENCE_MESSAGE.to_string());
     }

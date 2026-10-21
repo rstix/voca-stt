@@ -8,7 +8,10 @@
 
 use std::{
     path::PathBuf,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -54,6 +57,8 @@ pub struct AppState {
     settings_update: Mutex<()>,
     pub history: Mutex<History>,
     pub status: Mutex<StateView>,
+    /// A failed recording is kept that "Retry Last Dictation" would send again.
+    pub retry_available: AtomicBool,
     access_token: Mutex<Option<String>>,
     pub shortcut: ActiveShortcut,
     /// Why the configured shortcut couldn't be registered, if it couldn't.
@@ -76,6 +81,7 @@ impl AppState {
             settings_update: Mutex::new(()),
             history: Mutex::new(history),
             status: Mutex::new(StateView::Idle),
+            retry_available: AtomicBool::new(false),
             shortcut: ActiveShortcut::default(),
             shortcut_error: Mutex::new(None),
             controller,
@@ -185,6 +191,14 @@ pub fn insert_options(app: &AppHandle) -> InsertOptions {
 pub fn set_status(app: &AppHandle, status: StateView) {
     *app.state::<AppState>().status.lock().unwrap() = status.clone();
     let _ = app.emit(events::STATE, &status);
+    tray::refresh(app);
+}
+
+/// Records whether the last recording can be retried, and updates the menu.
+pub fn set_retry_available(app: &AppHandle, available: bool) {
+    app.state::<AppState>()
+        .retry_available
+        .store(available, Ordering::Relaxed);
     tray::refresh(app);
 }
 

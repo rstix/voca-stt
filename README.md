@@ -3,21 +3,24 @@
 Push-to-talk dictation for macOS. Hold a shortcut, speak, release, and the text appears wherever
 your cursor is: Slack, VS Code, browsers, mail, editors.
 
-> **Status: Milestone 2, real transcription.** Recordings go to the Voca server
+> **Status: Milestone 3, polishing the dictation loop.** Recordings go to the Voca server
 > (`services/api`), which sends them to Deepgram Nova-3 and returns the text. Run the server on
 > your Mac; hosting it for friends comes later.
 >
 > **Tested on a Mac:** the shortcut, microphone, pasting at the cursor in Slack, VS Code and
 > Chrome without stealing focus, clipboard restore and the indicator (Milestone 1). Server setup,
 > Settings → Transcription, and real transcription through Deepgram, including Czech (Milestone 2).
-> **Not yet tested on a Mac:** the transcription error messages, long dictations, the daily
-> limit, and the first-run setup guide (including the practice dictation pasted into Voca's own
-> window). See [Testing on a Mac](docs/testing-on-mac.md).
+> The first-run setup guide, including the practice dictation (Milestone 3).
+> **Not yet tested on a Mac:** retrying a failed dictation, the transcription error messages,
+> long dictations and the daily limit. See [Testing on a Mac](docs/testing-on-mac.md).
 
 ## How it works
 
 - Menu-bar app (Tauri 2), no Dock icon. The first launch walks you through permissions, the
   server and a practice dictation.
+- If transcription fails (say, the server isn't running), Voca keeps that recording in memory.
+  Fix the problem, click where the text should go, and choose **Retry Last Dictation** in the
+  menu bar. Only the latest recording is kept, and never on disk.
 - Hold **⌃⌥Space** (configurable) to record from the default microphone. When you release, the
   recording is sent to your Voca server and transcribed. The text goes onto the clipboard, Voca
   presses ⌘V for you in the focused app, and then puts your previous clipboard back.
@@ -72,5 +75,6 @@ Then paste your token in Voca Settings → Transcription and follow
 2. ✅ **Transcription**. A FastAPI service with a token and daily limit per person,
    Deepgram Nova-3 transcribing each recording after release, and a provider interface so other
    speech services can be swapped in.
-3. **Polished dictation loop.** Optional streaming, onboarding, more error handling.
+3. **Polished dictation loop** (in progress). Done: the first-run setup guide, and retrying a
+   failed dictation. Next: a faster first transcription. Later, optionally: streaming.
 4. **Reliability and sharing.** Signing and notarization, deployment, sharing with friends.
