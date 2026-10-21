@@ -236,9 +236,11 @@ impl Worker {
                 language,
                 clip,
             } => {
+                let server = app_state::server(&self.app);
                 let sender = self.sender.clone();
                 thread::spawn(move || {
-                    let event = match transcribe::transcribe(&clip, language) {
+                    let result = guarded(|| transcribe::transcribe(&clip, language, &server));
+                    let event = match result {
                         Ok(text) => Event::TranscriptReady { session, text },
                         Err(message) => Event::TranscriptFailed { session, message },
                     };
@@ -253,7 +255,7 @@ impl Worker {
                 let remembered = self.remembered;
                 let sender = self.sender.clone();
                 thread::spawn(move || {
-                    let result = insert::insert_text(&text, options);
+                    let result = guarded(|| insert::insert_text(&text, options));
                     match &result {
                         Ok(outcome) => log::info!("Dictation {session} inserted: {outcome:?}"),
                         Err(err) => log::warn!("Dictation {session} could not be inserted: {err}"),
@@ -309,6 +311,15 @@ impl Worker {
             }
         }
     }
+}
+
+/// Runs background work so that a crash (panic) inside it still ends with an error event:
+/// otherwise the state machine would wait in "Transcribing…" or "Pasting…" forever.
+fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| {
+        log::error!("Background work crashed");
+        Err("Something went wrong inside Voca. Try again.".to_string())
+    })
 }
 
 /// For logs: the phase, and how a dictation ended. Never includes dictated text.

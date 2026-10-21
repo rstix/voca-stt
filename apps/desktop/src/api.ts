@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 
 import type {
+  Account,
   HistoryEntry,
   Permissions,
   Settings,
@@ -28,6 +29,10 @@ export const api = {
   copyHistoryEntry: (id: number) => invoke<void>("copy_history_entry", { id }),
   clearHistory: () => invoke<void>("clear_history"),
   openLogsFolder: () => invoke<void>("open_logs_folder"),
+  /** Saves the access token (empty removes it); returns whether one is set. */
+  setAccessToken: (token: string) =>
+    invoke<boolean>("set_access_token", { token }),
+  testConnection: () => invoke<Account>("test_connection"),
 };
 
 /** Event names and payloads emitted by the Rust side (app_state.rs). */

@@ -199,6 +199,33 @@ button.danger {
   color: var(--danger);
 }
 
+.text-input {
+  font: inherit;
+  color: var(--text);
+  width: 220px;
+  padding: 4px 8px;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.token-input {
+  width: 150px;
+}
+
+.row-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+code {
+  font:
+    11px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
 .shortcut-field {
   display: flex;
   flex-direction: column;

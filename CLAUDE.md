@@ -4,9 +4,10 @@ Guidance for AI coding agents working in this repository.
 
 ## Project
 
-Voca is push-to-talk dictation for macOS, built with Tauri 2, React/TypeScript and Rust. It's a
-personal MVP that will be shared with a few friends and may become a product. The owner does not
-write Rust, so keep the Rust simple, commented, and covered by tests.
+Voca is push-to-talk dictation for macOS, built with Tauri 2, React/TypeScript and Rust, plus a
+FastAPI server (`services/api`) that holds the Deepgram key. It's a personal MVP that will be
+shared with a few friends and may become a product. The owner does not write Rust, so keep the
+Rust simple, commented, and covered by tests.
 
 Milestone status lives in `README.md` (Roadmap). Architecture and decisions are in
 `docs/architecture.md`. Record new decisions there.
@@ -39,8 +40,12 @@ Milestone status lives in `README.md` (Roadmap). Architecture and decisions are 
 - Never log dictated text, audio or secrets. Log phases and outcomes only (`Event::name()`,
   `controller::describe`).
 - Audio stays in memory and is never written to disk.
-- No API keys in the desktop app or in git. From Milestone 2 the Deepgram key lives on the
-  server, in environment variables documented in `.env.example`.
+- No API keys in the desktop app or in git. The Deepgram key lives only on the server, in
+  environment variables documented in `services/api/.env.example`.
+- The server never logs or stores audio, transcripts, tokens or the Deepgram key (there's a test
+  for this). It stores only SHA-256 hashes of access tokens.
+- The app's access token is never sent back to the web UI, and plain `http://` is allowed only for
+  localhost.
 
 ## Commands
 
@@ -69,6 +74,17 @@ CC_aarch64_apple_darwin=clang AR_aarch64_apple_darwin=llvm-ar \
 ```
 
 Building on Linux needs the Tauri system packages (see `docs/development.md`).
+
+Server, from `services/api` (tests use a fake Deepgram; no key or network needed):
+
+```sh
+uv run pytest && uv run ruff check . && uv run ruff format --check .
+uv run voca-api setup <name>     # first run: create .env with a token (asks for the Deepgram key)
+uv run voca-api token <name>     # create another access token
+VOCA_PROVIDER=fake VOCA_TOKENS=<name:hash> uv run voca-api   # run without a Deepgram key
+```
+
+Deepgram's hosts may be unreachable from cloud sessions; don't depend on live calls in tests.
 
 ## Being honest about verification
 

@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { api, errorMessage, useVocaEvent } from "./api";
 import { ShortcutField } from "./ShortcutField";
+import { TranscriptionSettings } from "./TranscriptionSettings";
 import { formatAccelerator } from "./shortcut";
 import {
   LANGUAGES,
@@ -160,6 +161,15 @@ export function Settings() {
         </Row>
       </Section>
 
+      <Section title="Transcription">
+        <TranscriptionSettings
+          serverUrl={settings.serverUrl}
+          hasAccessToken={snapshot.hasAccessToken}
+          onSaveServerUrl={(serverUrl) => save({ serverUrl })}
+          onAccessTokenChange={(hasAccessToken) => patch({ hasAccessToken })}
+        />
+      </Section>
+
       <Section title="Inserting text">
         <Row
           label="Paste automatically"
@@ -202,10 +212,7 @@ export function Settings() {
       </Section>
 
       <footer className="footer">
-        <span>
-          Voca {snapshot.version} · Milestone 1 preview: dictations insert a
-          test placeholder instead of real text.
-        </span>
+        <span>Voca {snapshot.version}</span>
         <button
           type="button"
           className="link"

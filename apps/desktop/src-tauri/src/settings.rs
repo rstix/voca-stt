@@ -47,7 +47,12 @@ pub struct Settings {
     pub restore_clipboard: bool,
     /// Keep recent dictations so they can be copied again if a paste goes wrong.
     pub keep_history: bool,
+    /// The Voca server (`services/api`) that turns recordings into text.
+    pub server_url: String,
 }
+
+/// The server started with `uv run voca-api` on this Mac.
+pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -57,15 +62,31 @@ impl Default for Settings {
             auto_paste: true,
             restore_clipboard: true,
             keep_history: true,
+            server_url: DEFAULT_SERVER_URL.to_string(),
         }
     }
 }
 
-impl Settings {
-    /// Checks settings coming from the UI before they are applied.
-    pub fn validate(&self) -> Result<(), String> {
-        shortcut::parse(&self.shortcut).map(|_| ())
+/// Accepts `https://` addresses, and plain `http://` only for this Mac: the access token must
+/// never cross a network unencrypted.
+pub fn validate_server_url(url: &str) -> Result<(), String> {
+    let parsed =
+        reqwest::Url::parse(url).map_err(|_| format!("“{url}” isn't a valid server address."))?;
+    let local = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    match parsed.scheme() {
+        "https" if parsed.host_str().is_some() => Ok(()),
+        "http" if local => Ok(()),
+        "http" => Err(
+            "Use https:// for a server on another machine, so your access token is encrypted."
+                .to_string(),
+        ),
+        _ => Err(format!("“{url}” isn't a valid server address.")),
     }
+}
+
+/// Trims spaces and trailing slashes, so `https://x/` and `https://x` are the same server.
+fn normalize_server_url(url: &str) -> String {
+    url.trim().trim_end_matches('/').to_string()
 }
 
 /// A change to some settings. The UI and the menu send only what changed, so two quick edits
@@ -78,9 +99,22 @@ pub struct SettingsPatch {
     pub auto_paste: Option<bool>,
     pub restore_clipboard: Option<bool>,
     pub keep_history: Option<bool>,
+    pub server_url: Option<String>,
 }
 
 impl SettingsPatch {
+    /// Checks the changed fields before they are applied. Only those: a bad value saved earlier
+    /// (say, a hand-edited server address) must not block an unrelated change like the language.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(shortcut) = &self.shortcut {
+            shortcut::parse(shortcut)?;
+        }
+        if let Some(url) = &self.server_url {
+            validate_server_url(&normalize_server_url(url))?;
+        }
+        Ok(())
+    }
+
     pub fn apply_to(self, settings: &Settings) -> Settings {
         Settings {
             shortcut: self.shortcut.unwrap_or_else(|| settings.shortcut.clone()),
@@ -88,6 +122,10 @@ impl SettingsPatch {
             auto_paste: self.auto_paste.unwrap_or(settings.auto_paste),
             restore_clipboard: self.restore_clipboard.unwrap_or(settings.restore_clipboard),
             keep_history: self.keep_history.unwrap_or(settings.keep_history),
+            server_url: self
+                .server_url
+                .map(|url| normalize_server_url(&url))
+                .unwrap_or_else(|| settings.server_url.clone()),
         }
     }
 }
@@ -125,12 +163,58 @@ mod tests {
     }
 
     #[test]
-    fn rejects_shortcuts_that_would_interfere_with_typing() {
-        let settings = Settings {
-            shortcut: "Shift+A".into(),
-            ..Settings::default()
+    fn server_addresses_must_protect_the_token() {
+        assert!(validate_server_url(DEFAULT_SERVER_URL).is_ok());
+        assert!(validate_server_url("http://localhost:8787").is_ok());
+        assert!(validate_server_url("https://voca.example.com").is_ok());
+        assert!(validate_server_url("http://voca.example.com").is_err());
+        assert!(validate_server_url("ftp://voca.example.com").is_err());
+        assert!(validate_server_url("not a url").is_err());
+    }
+
+    #[test]
+    fn server_addresses_are_normalized() {
+        let patch = SettingsPatch {
+            server_url: Some(" https://voca.example.com/ ".into()),
+            ..SettingsPatch::default()
         };
-        assert!(settings.validate().is_err());
-        assert!(Settings::default().validate().is_ok());
+        assert_eq!(
+            patch.apply_to(&Settings::default()).server_url,
+            "https://voca.example.com"
+        );
+    }
+
+    #[test]
+    fn rejects_shortcuts_that_would_interfere_with_typing() {
+        let patch = SettingsPatch {
+            shortcut: Some("Shift+A".into()),
+            ..SettingsPatch::default()
+        };
+        assert!(patch.validate().is_err());
+        let patch = SettingsPatch {
+            shortcut: Some(shortcut::DEFAULT.into()),
+            ..SettingsPatch::default()
+        };
+        assert!(patch.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_only_the_changed_fields() {
+        let bad_url = SettingsPatch {
+            server_url: Some(" http://192.168.1.5:8787/ ".into()),
+            ..SettingsPatch::default()
+        };
+        assert!(bad_url.validate().is_err());
+        // Changing the language works even if the saved address is bad.
+        let language = SettingsPatch {
+            language: Some(Language::Cs),
+            ..SettingsPatch::default()
+        };
+        assert!(language.validate().is_ok());
+        let good_url = SettingsPatch {
+            server_url: Some(" https://voca.example.com/ ".into()),
+            ..SettingsPatch::default()
+        };
+        assert!(good_url.validate().is_ok());
     }
 }

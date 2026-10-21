@@ -23,12 +23,13 @@ mod state;
 mod storage;
 mod transcribe;
 mod tray;
+mod wav;
 mod windows;
 
 use tauri::Manager;
 
 use crate::{
-    app_state::{AppState, Paths},
+    app_state::{AppState, Credentials, Paths},
     controller::Controller,
     history::History,
     settings::Settings,
@@ -57,6 +58,8 @@ pub fn run() {
             commands::copy_history_entry,
             commands::clear_history,
             commands::open_logs_folder,
+            commands::set_access_token,
+            commands::test_connection,
         ])
         .setup(|app| {
             setup(app)?;
@@ -85,6 +88,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = Paths {
         settings: config_dir.join("settings.json"),
         history: config_dir.join("history.json"),
+        credentials: config_dir.join("credentials.json"),
     };
     let first_run = !paths.settings.exists();
     let settings: Settings = storage::read_json(&paths.settings).unwrap_or_default();
@@ -96,7 +100,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let handle = app.handle().clone();
     let controller = Controller::spawn(handle.clone());
-    app.manage(AppState::new(settings.clone(), history, controller, paths));
+    let credentials: Credentials = storage::read_json(&paths.credentials).unwrap_or_default();
+    app.manage(AppState::new(
+        settings.clone(),
+        history,
+        credentials.access_token,
+        controller,
+        paths,
+    ));
 
     windows::create(&handle)?;
     tray::create(&handle)?;
@@ -112,7 +123,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Open Settings when there is something to set up.
-    if first_run || !shortcut_ok || !permissions::check().all_granted() {
+    let needs_token = !app_state::has_access_token(&handle);
+    if first_run || !shortcut_ok || needs_token || !permissions::check().all_granted() {
         windows::show_settings(&handle);
     }
     log::info!("Voca {} started", app.package_info().version);

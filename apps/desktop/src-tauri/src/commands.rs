@@ -13,6 +13,7 @@ use crate::{
     settings::{Settings, SettingsPatch},
     shortcut,
     state::StateView,
+    transcribe::{self, Account},
 };
 
 /// Everything the settings window shows, in one call.
@@ -23,6 +24,7 @@ pub struct Snapshot {
     status: StateView,
     permissions: Permissions,
     history: Vec<Entry>,
+    has_access_token: bool,
     shortcut_error: Option<String>,
     platform: &'static str,
     version: String,
@@ -36,6 +38,7 @@ pub async fn get_snapshot(app: AppHandle) -> Result<Snapshot, String> {
         status: state.status.lock().unwrap().clone(),
         permissions: permissions::check(),
         history: state.history.lock().unwrap().entries().to_vec(),
+        has_access_token: app_state::has_access_token(&app),
         shortcut_error: state.shortcut_error.lock().unwrap().clone(),
         platform: std::env::consts::OS,
         version: app.package_info().version.to_string(),
@@ -92,6 +95,23 @@ pub async fn copy_history_entry(app: AppHandle, id: u64) -> Result<(), String> {
 pub async fn clear_history(app: AppHandle) -> Result<(), String> {
     app_state::clear_history(&app);
     Ok(())
+}
+
+/// Saves the access token for the Voca server (an empty token removes it). The token is never
+/// sent back to the UI; this returns only whether one is set.
+#[tauri::command]
+pub async fn set_access_token(app: AppHandle, token: String) -> Result<bool, String> {
+    app_state::set_access_token(&app, &token)
+}
+
+/// Checks the server address and access token by asking the server who the token belongs to.
+#[tauri::command]
+pub async fn test_connection(app: AppHandle) -> Result<Account, String> {
+    let server = app_state::server(&app);
+    // The HTTP client blocks, so it must not run on an async worker thread.
+    tauri::async_runtime::spawn_blocking(move || transcribe::check_connection(&server))
+        .await
+        .map_err(|err| format!("Connection check failed: {err}"))?
 }
 
 /// Opens the folder with Voca's log files, for troubleshooting.

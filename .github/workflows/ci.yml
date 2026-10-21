@@ -31,6 +31,20 @@ jobs:
       - run: pnpm check
       - run: pnpm build
 
+  api:
+    name: Server (ruff, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+
   desktop-macos:
     name: Desktop app (Rust checks + macOS build)
     # macOS minutes are billed at a higher rate on private repos; this is the only job that
