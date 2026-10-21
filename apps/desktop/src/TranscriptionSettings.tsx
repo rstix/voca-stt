@@ -13,7 +13,10 @@ interface Props {
   onAccessTokenChange: (hasAccessToken: boolean) => void;
   /** Told whether the last connection check succeeded (the setup guide uses it). */
   onConnectionChange?: (connected: boolean) => void;
-  /** Check the connection once when shown, if a token is already saved. */
+  /**
+   * Check a saved token when shown, and again whenever the window comes back to the front
+   * until a check succeeds (say, after starting the server).
+   */
   checkOnOpen?: boolean;
 }
 
@@ -42,10 +45,17 @@ export function TranscriptionSettings({
   const [token, setToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [check, setCheckState] = useState<Check>({ state: "idle" });
-  const checkedOnOpen = useRef(false);
+  // Numbers each connection check. Only the newest one's result is shown, so a slow answer
+  // about an old address or token can't overwrite a newer one.
+  const latestCheck = useRef(0);
   const setCheck = (next: Check) => {
     setCheckState(next);
     onConnectionChange?.(next.state === "ok");
+  };
+  // Forgets the last result (the address or token changed), including a check still running.
+  const resetCheck = () => {
+    latestCheck.current += 1;
+    setCheck({ state: "idle" });
   };
 
   // An edit is dropped once the saved address changes (it was saved, or changed elsewhere).
@@ -64,7 +74,7 @@ export function TranscriptionSettings({
       setDraft(null);
       return Promise.resolve(true);
     }
-    setCheck({ state: "idle" });
+    resetCheck();
     saving.current = onSaveServerUrl(value).finally(() => {
       saving.current = null;
     });
@@ -82,7 +92,6 @@ export function TranscriptionSettings({
       return;
     }
     // Check the new token right away, so a typo shows up now rather than at the next dictation.
-    checkedOnOpen.current = true;
     void testConnection();
   };
 
@@ -90,7 +99,7 @@ export function TranscriptionSettings({
     try {
       onAccessTokenChange(await api.setAccessToken(""));
       setTokenError(null);
-      setCheck({ state: "idle" });
+      resetCheck();
     } catch (reason) {
       setTokenError(errorMessage(reason));
     }
@@ -99,19 +108,32 @@ export function TranscriptionSettings({
   const testConnection = async () => {
     // Save a pending address edit first (quick), then show progress for the check itself.
     if (!(await saveUrl())) return;
+    const id = ++latestCheck.current;
     setCheck({ state: "checking" });
+    let result: Check;
     try {
-      setCheck({ state: "ok", account: await api.testConnection() });
+      result = { state: "ok", account: await api.testConnection() };
     } catch (reason) {
-      setCheck({ state: "failed", message: errorMessage(reason) });
+      result = { state: "failed", message: errorMessage(reason) };
     }
+    if (id === latestCheck.current) setCheck(result);
   };
 
+  // For checkOnOpen. The listener calls the latest version, which sees the current state.
+  const recheck = useRef(() => {});
   useEffect(() => {
-    if (!checkOnOpen || !hasAccessToken || checkedOnOpen.current) return;
-    checkedOnOpen.current = true;
-    void testConnection();
+    recheck.current = () => {
+      const settled = check.state === "idle" || check.state === "failed";
+      if (hasAccessToken && settled) void testConnection();
+    };
   });
+  useEffect(() => {
+    if (!checkOnOpen) return;
+    recheck.current();
+    const onFocus = () => recheck.current();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [checkOnOpen]);
 
   return (
     <>

@@ -2,11 +2,14 @@
 
 import type { PermissionState, Permissions, Status } from "./types";
 
-const allowed = (state: PermissionState) =>
+/** Allowed, or not needed on this platform. */
+export const isAllowed = (state: PermissionState) =>
   state === "granted" || state === "unsupported";
 
 export function permissionsDone(permissions: Permissions): boolean {
-  return allowed(permissions.microphone) && allowed(permissions.accessibility);
+  return (
+    isAllowed(permissions.microphone) && isAllowed(permissions.accessibility)
+  );
 }
 
 /** How the practice dictation in the "Try it" step is going. */
@@ -16,9 +19,20 @@ export interface Attempt {
 }
 
 /**
- * Describes a status for the "Try it" step. Returns null when idle, so the step keeps showing
- * how the last attempt ended.
+ * What the "Try it" step shows after a status change. Once idle it keeps showing how the last
+ * attempt ended, but drops one that was still in progress (a tap too short to record, or a
+ * cancelled recording, goes straight back to idle).
  */
+export function nextAttempt(
+  previous: Attempt | null,
+  status: Status,
+): Attempt | null {
+  const next = describeAttempt(status);
+  if (next) return next;
+  return previous?.tone === "working" ? null : previous;
+}
+
+/** Describes a status for the "Try it" step, or null when idle. */
 export function describeAttempt(status: Status): Attempt | null {
   switch (status.phase) {
     case "idle":
@@ -47,9 +61,10 @@ export function describeAttempt(status: Status): Attempt | null {
             text: "Voca heard you but can't paste yet. Allow Accessibility in step 1, then try again.",
           };
         case "copied":
+          // Only happens with "Paste automatically" off: working as set up.
           return {
-            tone: "problem",
-            text: "Voca copied the text instead of pasting it, because “Paste automatically” is off in Settings.",
+            tone: "ok",
+            text: "It works. Voca copied the text for you to paste with ⌘V, because “Paste automatically” is off.",
           };
         case "nothingHeard":
           return {

@@ -6,12 +6,13 @@ import { api, errorMessage, useVocaEvent } from "./api";
 import {
   AppMark,
   LanguageSelect,
-  PermissionRow,
+  PermissionRows,
   Row,
   Section,
   Toggle,
 } from "./components";
 import { Setup } from "./Setup";
+import { permissionsDone } from "./setupProgress";
 import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import { formatAccelerator } from "./shortcut";
@@ -31,12 +32,6 @@ const STATUS_LABEL: Record<Status["phase"], string> = {
   finished: "Ready",
   error: "Error",
 };
-
-function allGranted(snapshot: Snapshot): boolean {
-  return [snapshot.permissions.microphone, snapshot.permissions.accessibility]
-    .map((state) => state === "granted" || state === "unsupported")
-    .every(Boolean);
-}
 
 export function Settings() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -58,7 +53,8 @@ export function Settings() {
   useVocaEvent("voca://permissions", (permissions) => patch({ permissions }));
 
   // Permission changes made in System Settings don't notify apps, so poll while any is missing.
-  const waitingForPermissions = snapshot !== null && !allGranted(snapshot);
+  const waitingForPermissions =
+    snapshot !== null && !permissionsDone(snapshot.permissions);
   useEffect(() => {
     if (!waitingForPermissions) return;
     const timer = setInterval(() => {
@@ -107,6 +103,9 @@ export function Settings() {
         error={error}
         save={save}
         run={run}
+        // Not `save`: it clears the error banner, which may be explaining why an address typed
+        // just before clicking Done or Skip wasn't saved. The banner stays on the settings.
+        onFinish={() => run(api.updateSettings({ setupComplete: true }))}
         onAccessTokenChange={(hasAccessToken) => patch({ hasAccessToken })}
       />
     );
@@ -140,19 +139,11 @@ export function Settings() {
       {error && <p className="banner banner-error">{error}</p>}
 
       <Section title="Permissions">
-        <PermissionRow
-          name="Microphone"
-          description="To hear you while the shortcut is held."
-          state={permissions.microphone}
-          onRequest={() => run(api.requestMicrophoneAccess())}
-          onOpenSettings={() => run(api.openPrivacySettings("microphone"))}
-        />
-        <PermissionRow
-          name="Accessibility"
-          description="To paste into other apps. Without it, text is copied instead."
-          state={permissions.accessibility}
-          onRequest={() => run(api.requestAccessibilityAccess())}
-          onOpenSettings={() => run(api.openPrivacySettings("accessibility"))}
+        <PermissionRows
+          permissions={permissions}
+          run={run}
+          microphone="To hear you while the shortcut is held."
+          accessibility="To paste into other apps. Without it, text is copied instead."
         />
       </Section>
 

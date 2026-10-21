@@ -2,7 +2,14 @@
 
 import type { ReactNode } from "react";
 
-import { LANGUAGES, type Language, type PermissionState } from "./types";
+import { api } from "./api";
+import { isAllowed } from "./setupProgress";
+import {
+  LANGUAGES,
+  type Language,
+  type PermissionState,
+  type Permissions,
+} from "./types";
 
 export function AppMark() {
   return (
@@ -122,7 +129,7 @@ export function PermissionRow({
   onRequest: () => void;
   onOpenSettings: () => void;
 }) {
-  const ok = state === "granted" || state === "unsupported";
+  const ok = isAllowed(state);
   return (
     <Row label={name} description={description}>
       <span className={`pill-label ${ok ? "is-ok" : "is-missing"}`}>
@@ -165,5 +172,37 @@ export function LanguageSelect({
         </option>
       ))}
     </select>
+  );
+}
+
+/** The microphone and Accessibility rows, with what each permission is for. */
+export function PermissionRows({
+  permissions,
+  run,
+  microphone,
+  accessibility,
+}: {
+  permissions: Permissions;
+  run: (action: Promise<unknown>) => void;
+  microphone: string;
+  accessibility: string;
+}) {
+  return (
+    <>
+      <PermissionRow
+        name="Microphone"
+        description={microphone}
+        state={permissions.microphone}
+        onRequest={() => run(api.requestMicrophoneAccess())}
+        onOpenSettings={() => run(api.openPrivacySettings("microphone"))}
+      />
+      <PermissionRow
+        name="Accessibility"
+        description={accessibility}
+        state={permissions.accessibility}
+        onRequest={() => run(api.requestAccessibilityAccess())}
+        onOpenSettings={() => run(api.openPrivacySettings("accessibility"))}
+      />
+    </>
   );
 }

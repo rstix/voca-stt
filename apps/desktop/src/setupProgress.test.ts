@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { describeAttempt, permissionsDone } from "./setupProgress";
+import type { Outcome } from "./types";
+
+import { describeAttempt, nextAttempt, permissionsDone } from "./setupProgress";
 
 describe("permissionsDone", () => {
   it("needs both the microphone and Accessibility", () => {
@@ -28,11 +30,25 @@ describe("permissionsDone", () => {
   });
 });
 
-describe("describeAttempt", () => {
-  it("keeps the last result while idle", () => {
-    expect(describeAttempt({ phase: "idle" })).toBeNull();
+describe("nextAttempt", () => {
+  const idle = { phase: "idle" } as const;
+
+  it("keeps how the last attempt ended while idle", () => {
+    const pasted = describeAttempt({ phase: "finished", outcome: "pasted" });
+    expect(nextAttempt(pasted, idle)).toBe(pasted);
+    const failed = describeAttempt({ phase: "error", message: "Oops." });
+    expect(nextAttempt(failed, idle)).toBe(failed);
   });
 
+  it("drops an attempt that went straight back to idle", () => {
+    // A tap shorter than the minimum recording, or a cancelled one.
+    const listening = nextAttempt(null, { phase: "recording", language: "en" });
+    expect(listening?.tone).toBe("working");
+    expect(nextAttempt(listening, idle)).toBeNull();
+  });
+});
+
+describe("describeAttempt", () => {
   it("follows a dictation from recording to pasted", () => {
     const tones = [
       describeAttempt({ phase: "recording", language: "cs" }),
@@ -60,11 +76,12 @@ describe("describeAttempt", () => {
     });
   });
 
-  it("only counts a paste as success", () => {
-    for (const outcome of ["copied", "nothingHeard"] as const) {
-      expect(describeAttempt({ phase: "finished", outcome })?.tone).toBe(
-        "problem",
-      );
-    }
+  it("counts pasting, or copying with auto-paste off, as success", () => {
+    const tone = (outcome: Outcome) =>
+      describeAttempt({ phase: "finished", outcome })?.tone;
+    expect(tone("pasted")).toBe("ok");
+    expect(tone("copied")).toBe("ok");
+    expect(tone("copiedNeedsAccessibility")).toBe("problem");
+    expect(tone("nothingHeard")).toBe("problem");
   });
 });

@@ -10,8 +10,9 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 > **Tested on a Mac:** the shortcut, microphone, pasting at the cursor in Slack, VS Code and
 > Chrome without stealing focus, clipboard restore and the indicator (Milestone 1). Server setup,
 > Settings → Transcription, and real transcription through Deepgram, including Czech (Milestone 2).
-> **Not yet tested on a Mac:** the transcription error messages, long dictations and the daily
-> limit. See [Testing on a Mac](docs/testing-on-mac.md).
+> **Not yet tested on a Mac:** the transcription error messages, long dictations, the daily
+> limit, and the first-run setup guide (including the practice dictation pasted into Voca's own
+> window). See [Testing on a Mac](docs/testing-on-mac.md).
 
 ## How it works
 

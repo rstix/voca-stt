@@ -52,6 +52,9 @@ click **Setup guide** at the bottom of Settings.
 | Step 1 → Accessibility → "Allow…" | macOS offers to open System Settings, and Voca is listed under Accessibility. Turn it on. Within ~2 s the row shows "Allowed" without restarting, and step 1 gets a ✓. |
 | Step 2: paste the token, **Save** | The field clears, the connection is checked by itself: "Connected as roman · 0 of 60 minutes used today", and step 2 gets a ✓. |
 | Step 3: click in the box, hold ⌃⌥Space, say a sentence, release | The text is pasted into the box. "It works…" appears below it, and step 3 gets a ✓. **Done** becomes clickable. |
+| Step 3: tap the shortcut briefly (under 0.3 s) | "Listening…" appears and then clears. Nothing is pasted. |
+| Step 3: click in the server address field instead, then dictate | Nothing lands in the address field (focus leaves it when recording starts). |
+| Open the guide with the server stopped, then start the server and click the guide window | Step 2 checks again by itself and gets its ✓. |
 | Click **Done** | The window switches to the normal settings. |
 | Quit and relaunch Voca | No window opens (everything is set up). |
 | Settings → **Setup guide**, then quit and relaunch | The guide shows again, and step 2 checks the saved token by itself. |
@@ -110,7 +113,7 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | Long dictation (1–2 minutes) | Works; "Transcribing…" lasts a few seconds. |
 | Stop the server (Ctrl+C), dictate | Pill: "Can't reach the Voca server at http://127.0.0.1:8787. Is it running?" |
 | Settings → Transcription → Remove the token, dictate | Pill: "Add your access token in Voca Settings → Transcription." |
-| Save a made-up token, then Test connection | "The server didn't accept this access token. Check it in Voca Settings." |
+| Save a made-up token | The connection is checked by itself: "The server didn't accept this access token. Check it in Voca Settings." |
 | Put a wrong `DEEPGRAM_API_KEY` in `.env`, restart the server, dictate | Pill: "The server's Deepgram API key was rejected. Check DEEPGRAM_API_KEY on the server." |
 | Set `VOCA_DAILY_LIMIT_MINUTES=0.1` (6 s), restart, dictate for ~4 s, then ~4 s again | The first works. The second: "Longer than the 2 seconds of dictation you have left today. Resets at midnight UTC." (the number depends on how long the first one was). Remove the setting afterwards and restart. |
 

@@ -1,22 +1,24 @@
 // The first-run setup guide: permissions, the server, and a practice dictation. The settings
 // window shows it instead of the settings until it is finished or skipped (`setupComplete`).
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { api, useVocaEvent } from "./api";
+import { useVocaEvent } from "./api";
 import {
   AppMark,
   LanguageSelect,
-  PermissionRow,
+  PermissionRows,
   Row,
   Section,
 } from "./components";
 import {
   describeAttempt,
+  nextAttempt,
   permissionsDone,
   type Attempt,
 } from "./setupProgress";
 import { formatAccelerator } from "./shortcut";
+import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import type { Settings, Snapshot } from "./types";
 
@@ -25,6 +27,8 @@ interface Props {
   error: string | null;
   save: (changes: Partial<Settings>) => Promise<boolean>;
   run: (action: Promise<unknown>) => void;
+  /** Finish or skip the guide. */
+  onFinish: () => void;
   onAccessTokenChange: (hasAccessToken: boolean) => void;
 }
 
@@ -33,18 +37,26 @@ export function Setup({
   error,
   save,
   run,
+  onFinish,
   onAccessTokenChange,
 }: Props) {
   const { settings, permissions } = snapshot;
   const [connected, setConnected] = useState(false);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [dictated, setDictated] = useState(false);
+  const practiceBox = useRef<HTMLTextAreaElement>(null);
 
   useVocaEvent("voca://state", (status) => {
-    const next = describeAttempt(status);
-    if (!next) return;
-    setAttempt(next);
-    if (next.tone === "ok") setDictated(true);
+    if (status.phase === "recording") {
+      // Voca pastes into whatever has focus. In this window that should be the practice box,
+      // never the server address or token field.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused !== practiceBox.current) {
+        focused.blur();
+      }
+    }
+    setAttempt((previous) => nextAttempt(previous, status));
+    if (describeAttempt(status)?.tone === "ok") setDictated(true);
   });
 
   const steps = {
@@ -54,7 +66,6 @@ export function Setup({
   };
   const allDone = steps.permissions && steps.server && steps.tryIt;
   const shortcut = formatAccelerator(settings.shortcut);
-  const finish = () => void save({ setupComplete: true });
 
   return (
     <main className="settings">
@@ -81,19 +92,11 @@ export function Setup({
       {error && <p className="banner banner-error">{error}</p>}
 
       <Section title="1. Permissions" done={steps.permissions}>
-        <PermissionRow
-          name="Microphone"
-          description="Voca listens only while you hold the shortcut."
-          state={permissions.microphone}
-          onRequest={() => run(api.requestMicrophoneAccess())}
-          onOpenSettings={() => run(api.openPrivacySettings("microphone"))}
-        />
-        <PermissionRow
-          name="Accessibility"
-          description="Lets Voca paste for you. Turn Voca on in System Settings, then come back here."
-          state={permissions.accessibility}
-          onRequest={() => run(api.requestAccessibilityAccess())}
-          onOpenSettings={() => run(api.openPrivacySettings("accessibility"))}
+        <PermissionRows
+          permissions={permissions}
+          run={run}
+          microphone="Voca listens only while you hold the shortcut."
+          accessibility="Lets Voca paste for you. Turn Voca on in System Settings, then come back here."
         />
       </Section>
 
@@ -113,6 +116,15 @@ export function Setup({
       </Section>
 
       <Section title="3. Try it" done={steps.tryIt}>
+        <Row
+          label="Shortcut"
+          description="Hold to record, release to insert. Click to change it."
+        >
+          <ShortcutField
+            value={settings.shortcut}
+            onChange={(shortcut) => save({ shortcut })}
+          />
+        </Row>
         <Row label="Language" description="Also switchable from the menu bar.">
           <LanguageSelect
             value={settings.language}
@@ -125,6 +137,7 @@ export function Setup({
             release.
           </p>
           <textarea
+            ref={practiceBox}
             className="practice-box"
             rows={3}
             placeholder="Your words appear here."
@@ -138,7 +151,7 @@ export function Setup({
 
       <div className="setup-actions">
         {!allDone && (
-          <button type="button" className="link" onClick={finish}>
+          <button type="button" className="link" onClick={onFinish}>
             Skip for now
           </button>
         )}
@@ -146,7 +159,7 @@ export function Setup({
           type="button"
           className="primary"
           disabled={!allDone}
-          onClick={finish}
+          onClick={onFinish}
         >
           Done
         </button>
