@@ -11,7 +11,11 @@ import {
   Row,
   Section,
 } from "./components";
-import { describeAttempt, permissionsDone, type Attempt } from "./setup";
+import {
+  describeAttempt,
+  permissionsDone,
+  type Attempt,
+} from "./setupProgress";
 import { formatAccelerator } from "./shortcut";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import type { Settings, Snapshot } from "./types";

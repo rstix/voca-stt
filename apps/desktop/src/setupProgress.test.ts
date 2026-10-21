@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { describeAttempt, permissionsDone } from "./setup";
+import { describeAttempt, permissionsDone } from "./setupProgress";
 
 describe("permissionsDone", () => {
   it("needs both the microphone and Accessibility", () => {
