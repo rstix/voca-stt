@@ -98,6 +98,7 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Settings → turn "Paste automatically" off, dictate | Pill: "Copied · press ⌘V to paste". |
 | Microphone permission off, dictate | Pill shows the "Microphone access is off..." error, which clears after ~5 s. |
 | Change the shortcut in Settings (click the field, press e.g. ⌥⌘D) | The new shortcut works and the old one doesn't. Pressing the shortcut while the field is recording doesn't start a dictation. |
+| Click the shortcut field, then click somewhere else in the window | The field goes back to the old shortcut, which still works. |
 | Pick a shortcut another app already uses | A readable error; the old shortcut keeps working. |
 | Hold the shortcut, then release ⌃ and ⌥ before Space | Recording stops within about 0.3 s (stuck-key watchdog). |
 | Use AirPods or another Bluetooth mic | Note whether the first words are cut off (the Bluetooth mic takes time to start). |
