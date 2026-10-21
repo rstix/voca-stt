@@ -49,6 +49,9 @@ pub struct Settings {
     pub keep_history: bool,
     /// The Voca server (`services/api`) that turns recordings into text.
     pub server_url: String,
+    /// The first-run setup guide was finished or skipped. Until then the window shows the guide
+    /// instead of the settings, and opens at every launch.
+    pub setup_complete: bool,
 }
 
 /// The server started with `uv run voca-api` on this Mac.
@@ -63,6 +66,7 @@ impl Default for Settings {
             restore_clipboard: true,
             keep_history: true,
             server_url: DEFAULT_SERVER_URL.to_string(),
+            setup_complete: false,
         }
     }
 }
@@ -100,6 +104,7 @@ pub struct SettingsPatch {
     pub restore_clipboard: Option<bool>,
     pub keep_history: Option<bool>,
     pub server_url: Option<String>,
+    pub setup_complete: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -126,6 +131,7 @@ impl SettingsPatch {
                 .server_url
                 .map(|url| normalize_server_url(&url))
                 .unwrap_or_else(|| settings.server_url.clone()),
+            setup_complete: self.setup_complete.unwrap_or(settings.setup_complete),
         }
     }
 }
@@ -133,6 +139,22 @@ impl SettingsPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_guide_shows_until_finished() {
+        // A new install, and one from before the guide existed, both get the guide once.
+        assert!(!Settings::default().setup_complete);
+        let older: Settings = serde_json::from_str(r#"{ "language": "cs" }"#).unwrap();
+        assert!(!older.setup_complete);
+
+        let finish: SettingsPatch = serde_json::from_str(r#"{ "setupComplete": true }"#).unwrap();
+        let finished = finish.apply_to(&older);
+        assert!(finished.setup_complete);
+        assert_eq!(finished.language, Language::Cs);
+        // Other changes leave it alone.
+        let language: SettingsPatch = serde_json::from_str(r#"{ "language": "en" }"#).unwrap();
+        assert!(language.apply_to(&finished).setup_complete);
+    }
 
     #[test]
     fn missing_fields_fall_back_to_defaults() {

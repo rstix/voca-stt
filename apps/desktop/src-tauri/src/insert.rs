@@ -1,7 +1,8 @@
 //! Puts finished text into the app the user is typing in.
 //!
 //! Voca never takes keyboard focus, so the app the user was typing in still has it when the
-//! text is ready. Insertion then:
+//! text is ready. (The one time Voca's own window is the target is the setup guide's practice
+//! box, which the user clicks into first.) Insertion then:
 //! 1. saves what is on the clipboard,
 //! 2. puts the text on the clipboard (marked so clipboard managers don't record it),
 //! 3. waits for the user to let go of the shortcut's modifier keys and presses ⌘V,

@@ -90,7 +90,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         history: config_dir.join("history.json"),
         credentials: config_dir.join("credentials.json"),
     };
-    let first_run = !paths.settings.exists();
     let settings: Settings = storage::read_json(&paths.settings).unwrap_or_default();
     let history = if settings.keep_history {
         History::from_entries(storage::read_json(&paths.history).unwrap_or_default())
@@ -122,9 +121,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    // Open Settings when there is something to set up.
+    // Open the window when there is something to set up. Until the setup guide is finished,
+    // the window shows the guide.
     let needs_token = !app_state::has_access_token(&handle);
-    if first_run || !shortcut_ok || needs_token || !permissions::check().all_granted() {
+    if !settings.setup_complete
+        || !shortcut_ok
+        || needs_token
+        || !permissions::check().all_granted()
+    {
         windows::show_settings(&handle);
     }
     log::info!("Voca {} started", app.package_info().version);
