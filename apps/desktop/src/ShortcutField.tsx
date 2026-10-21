@@ -1,7 +1,7 @@
 // Click, then press a key combination. The global shortcut is paused while recording,
 // otherwise pressing the current shortcut would start a dictation instead.
 
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, errorMessage } from "./api";
 import {
@@ -18,6 +18,7 @@ interface Props {
 export function ShortcutField({ value, onChange }: Props) {
   const [recording, setRecording] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const field = useRef<HTMLDivElement>(null);
 
   const start = () => {
     setRecording(true);
@@ -36,16 +37,16 @@ export function ShortcutField({ value, onChange }: Props) {
     void resume();
   };
 
-  const onKeyDown = async (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (!recording) return;
+  const onKeyDown = async (event: KeyboardEvent) => {
     event.preventDefault();
+    event.stopPropagation();
     const modified =
       event.ctrlKey || event.altKey || event.metaKey || event.shiftKey;
     if (event.code === "Escape" && !modified) {
       stop();
       return;
     }
-    const accelerator = acceleratorFromEvent(event.nativeEvent);
+    const accelerator = acceleratorFromEvent(event);
     if (!accelerator) return; // still holding modifiers only
     if (!isTypingSafe(accelerator)) {
       setHint("Include ⌃, ⌥ or ⌘ so it doesn't interfere with typing");
@@ -59,14 +60,38 @@ export function ShortcutField({ value, onChange }: Props) {
     void resume();
   };
 
+  // While recording, listen to the whole window, not the button: WebKit on macOS doesn't focus
+  // a button when it's clicked, so the button itself would never see the key presses. The
+  // listeners call the latest handlers, which see the current props and state.
+  const latest = useRef({ onKeyDown, stop });
+  useEffect(() => {
+    latest.current = { onKeyDown, stop };
+  });
+  useEffect(() => {
+    if (!recording) return;
+    const keyDown = (event: KeyboardEvent) =>
+      void latest.current.onKeyDown(event);
+    // Clicking elsewhere, or switching to another app, cancels (and brings the old shortcut back).
+    const mouseDown = (event: MouseEvent) => {
+      if (!field.current?.contains(event.target as Node)) latest.current.stop();
+    };
+    const blur = () => latest.current.stop();
+    window.addEventListener("keydown", keyDown, true);
+    window.addEventListener("mousedown", mouseDown, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("mousedown", mouseDown, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [recording]);
+
   return (
-    <div className="shortcut-field">
+    <div className="shortcut-field" ref={field}>
       <button
         type="button"
         className={`shortcut-button${recording ? " is-recording" : ""}`}
         onClick={recording ? stop : start}
-        onKeyDown={onKeyDown}
-        onBlur={() => recording && stop()}
       >
         {recording ? "Press shortcut…" : formatAccelerator(value)}
       </button>
