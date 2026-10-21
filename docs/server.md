@@ -37,6 +37,26 @@ Then, in Voca Settings → Transcription:
 
 If something in `.env` is missing or wrong, the server refuses to start and says what to fix.
 
+### Start it automatically
+
+So you don't have to keep a Terminal window open, let macOS start the server at every login:
+
+```sh
+cd services/api
+uv run voca-api autostart on       # starts it now, and at every login; restarts it if it stops
+uv run voca-api autostart status   # is it on, and is the server answering?
+uv run voca-api autostart off      # stop it and remove it
+```
+
+Its output goes to `~/Library/Logs/voca-api.log` (Console.app shows it too). It runs the server
+from this folder, so it reads this `.env`. After editing `.env` or updating the code (`git
+pull`), run `uv run voca-api autostart on` again to restart it with the changes. Stop a server
+running in a Terminal (Ctrl+C) before turning autostart on.
+
+If the repository is in Documents, Desktop or Downloads, macOS may block the background server
+from reading it ("Operation not permitted" in the log) or ask you to allow it. Allow it, or move
+the repository somewhere else, such as `~/Developer`, and run `autostart on` again.
+
 ## What the app sends
 
 `POST /v1/transcriptions?language=en|cs|es` with `Authorization: Bearer <token>` and the

@@ -44,6 +44,13 @@ Start in test mode: Voca then pastes a fixed test sentence, which tells app prob
 Deepgram problems. After that, set `VOCA_PROVIDER=deepgram` and `DEEPGRAM_API_KEY=…` in `.env`,
 and restart the server (Ctrl+C, then `uv run voca-api`).
 
+| Autostart (optional) | Expected |
+| -------------------- | -------- |
+| Stop the server (Ctrl+C), then `uv run voca-api autostart on` | "The Voca server is running at http://127.0.0.1:8787 and will start by itself at every login." Dictation works with no Terminal window open. |
+| `uv run voca-api autostart on` while a server is still running in a Terminal | "A Voca server is already running…", and nothing is changed. |
+| Log out and back in (or restart the Mac), then dictate | Works without starting anything. `uv run voca-api autostart status` says "on" and "answering". |
+| `uv run voca-api autostart off` | The server stops; dictation fails with "Can't reach the Voca server…". |
+
 ## 3. First launch
 
 The first launch shows a three-step setup guide instead of the settings. To see it again later,
