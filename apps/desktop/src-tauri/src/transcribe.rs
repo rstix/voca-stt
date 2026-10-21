@@ -114,6 +114,10 @@ pub fn transcribe_meeting(
     let size = fs::metadata(audio)
         .map_err(|err| format!("Couldn't read the recording: {err}"))?
         .len();
+    // Check the server and the token first. A recording sent from a file can't tell "the server
+    // isn't running" from "the connection dropped", and a wrong token would only show up after
+    // sending the whole meeting.
+    check_connection(server)?;
     let url = format!("{}/v1/meetings?language={}", server.url, language.code());
 
     let started = Instant::now();
@@ -433,11 +437,17 @@ mod tests {
 
     #[test]
     fn uploads_meetings_as_flac_and_reads_the_segments() {
-        let (url, received) = stub_server(vec![(
-            200,
-            r#"{"segments":[{"start":0.5,"end":2.0,"channel":0,"speaker":1,"text":"Ahoj."}],
-                "language":"cs","durationSeconds":61.0}"#,
-        )]);
+        let (url, received) = stub_server(vec![
+            (
+                200,
+                r#"{"user":"roman","minutesUsedToday":1.0,"dailyLimitMinutes":60.0}"#,
+            ),
+            (
+                200,
+                r#"{"segments":[{"start":0.5,"end":2.0,"channel":0,"speaker":1,"text":"Ahoj."}],
+                    "language":"cs","durationSeconds":61.0}"#,
+            ),
+        ]);
         let dir = std::env::temp_dir().join(format!("voca-meeting-upload-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let audio = dir.join("upload.flac");
@@ -454,12 +464,49 @@ mod tests {
                 text: "Ahoj.".into()
             }]
         );
+        let (head, _) = received.recv().unwrap();
+        assert!(head.starts_with("GET /v1/me HTTP/1.1"));
         let (head, body) = received.recv().unwrap();
         assert!(head.starts_with("POST /v1/meetings?language=cs HTTP/1.1"));
         let head = head.to_lowercase();
         assert!(head.contains("authorization: bearer voca_test"));
         assert!(head.contains("content-type: audio/flac"));
         assert_eq!(body, b"fLaC and the rest");
+    }
+
+    #[test]
+    fn explains_when_the_server_is_not_running_for_a_meeting() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}");
+        let dir = std::env::temp_dir().join(format!("voca-meeting-offline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("upload.flac");
+        std::fs::write(&audio, vec![0_u8; 100_000]).unwrap();
+        let error = transcribe_meeting(&audio, Language::En, &server(url.clone())).unwrap_err();
+        assert_eq!(
+            error,
+            format!("Can't reach the Voca server at {url}. Is it running?")
+        );
+    }
+
+    #[test]
+    fn meetings_are_not_sent_with_a_rejected_token() {
+        let (url, received) = stub_server(vec![(
+            401,
+            r#"{"error":{"code":"unauthorized","message":"The server didn't accept this access token. Check it in Voca Settings.","retryable":false}}"#,
+        )]);
+        let dir = std::env::temp_dir().join(format!("voca-meeting-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("upload.flac");
+        std::fs::write(&audio, b"fLaC").unwrap();
+        let error = transcribe_meeting(&audio, Language::En, &server(url)).unwrap_err();
+        assert!(error.contains("didn't accept this access token"), "{error}");
+        let (head, _) = received.recv().unwrap();
+        assert!(head.starts_with("GET /v1/me"));
     }
 
     #[test]
