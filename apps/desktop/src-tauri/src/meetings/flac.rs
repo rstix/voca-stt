@@ -65,8 +65,8 @@ fn encode_files(inputs: &[PathBuf], output: &Path) -> io::Result<Encoded> {
         for (channel, reader) in readers.iter_mut().enumerate() {
             let bytes = &mut block[..count * 2];
             read_or_silence(reader, bytes)?;
-            for (i, sample) in bytes.chunks_exact(2).enumerate() {
-                peak = peak.max(i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs());
+            for (i, sample) in bytes.as_chunks::<2>().0.iter().enumerate() {
+                peak = peak.max(i16::from_le_bytes(*sample).unsigned_abs());
                 let at = (i * channels + channel) * 2;
                 interleaved[at..at + 2].copy_from_slice(sample);
             }
