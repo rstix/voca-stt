@@ -50,7 +50,7 @@ Prerequisites and details are in [docs/development.md](docs/development.md).
 # The server (details: docs/server.md)
 cd services/api
 uv run voca-api setup roman      # asks for your Deepgram key (or Enter for test mode), prints your token
-uv run voca-api
+uv run voca-api                  # or `uv run voca-api autostart on` to start it at every login
 
 # The app
 cd apps/desktop
