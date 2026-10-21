@@ -40,6 +40,9 @@ pub struct ActiveShortcut {
     suspended: AtomicBool,
     /// Holding Fn is the shortcut (instead of `shortcut`).
     fn_key: AtomicBool,
+    /// The language shortcut, if one is set, and its id for the handler.
+    language: Mutex<Option<Shortcut>>,
+    language_id: AtomicU32,
 }
 
 impl ActiveShortcut {
@@ -64,6 +67,16 @@ impl ActiveShortcut {
 
     fn matches(&self, shortcut: &Shortcut) -> bool {
         self.id.load(Ordering::SeqCst) == shortcut.id()
+    }
+
+    fn set_language(&self, shortcut: Option<Shortcut>) {
+        *self.language.lock().unwrap() = shortcut;
+        self.language_id
+            .store(shortcut.map_or(0, |s| s.id()), Ordering::SeqCst);
+    }
+
+    fn matches_language(&self, shortcut: &Shortcut) -> bool {
+        self.language_id.load(Ordering::SeqCst) == shortcut.id()
     }
 }
 
@@ -217,6 +230,43 @@ fn activate_fn(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes `accelerator` the language shortcut (empty: none), replacing the previous one. If it
+/// can't be registered, the previous one stays.
+pub fn activate_language(app: &AppHandle, accelerator: &str) -> Result<(), String> {
+    let new = if accelerator.is_empty() {
+        None
+    } else {
+        Some(parse(accelerator)?)
+    };
+    let state = app.state::<AppState>();
+    let active = &state.shortcut;
+    let old = *active.language.lock().unwrap();
+    if old.map(|s| s.id()) == new.map(|s| s.id()) {
+        return Ok(());
+    }
+    let plugin = app.global_shortcut();
+    if let Some(old) = old {
+        let _ = plugin.unregister(old);
+    }
+    if let Some(new) = new
+        && let Err(err) = plugin.register(new)
+    {
+        if let Some(old) = old {
+            let _ = plugin.register(old);
+        }
+        return Err(format!(
+            "Couldn't use {} to switch languages ({err}). Another app may already be using it.",
+            display(accelerator)
+        ));
+    }
+    active.set_language(new);
+    match new {
+        Some(_) => log::info!("Language shortcut set to {}", display(accelerator)),
+        None => log::info!("Language shortcut removed"),
+    }
+    Ok(())
+}
+
 /// Temporarily turns the shortcut off, so the settings window can record a new one.
 pub fn set_suspended(app: &AppHandle, suspended: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -256,6 +306,19 @@ pub fn on_event(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    if state.shortcut.matches_language(shortcut) {
+        let picking = state.shortcut.suspended.load(Ordering::SeqCst);
+        if event.state == ShortcutState::Pressed && !picking {
+            // Settings changes must not run on the main thread (this handler's thread).
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(err) = crate::app_state::switch_language(&app) {
+                    log::warn!("Couldn't switch language: {err}");
+                }
+            });
+        }
+        return;
+    }
     if !state.shortcut.matches(shortcut) {
         return;
     }

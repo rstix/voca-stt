@@ -70,14 +70,17 @@ export function Section({
 export function Row({
   label,
   description,
+  stacked = false,
   children,
 }: {
   label: string;
   description?: string;
+  /** Controls on their own line below the text, for rows with several of them. */
+  stacked?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="row">
+    <div className={stacked ? "row row-stacked" : "row"}>
       <div className="row-text">
         <span className="row-label">{label}</span>
         {description && <span className="row-description">{description}</span>}

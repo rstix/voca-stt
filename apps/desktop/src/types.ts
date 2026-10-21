@@ -19,6 +19,10 @@ export interface Settings {
   serverUrl: string;
   /** The first-run setup guide was finished or skipped. */
   setupComplete: boolean;
+  /** The two languages the language shortcut switches between. */
+  languagePair: [Language, Language];
+  /** Accelerator that switches between `languagePair`; empty for none. */
+  languageShortcut: string;
 }
 
 /** Who an access token belongs to, from the server's /v1/me. */

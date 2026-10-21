@@ -122,6 +122,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    if !settings.language_shortcut.is_empty()
+        && let Err(err) = shortcut::activate_language(&handle, &settings.language_shortcut)
+    {
+        log::warn!("{err}");
+    }
+
     // Open the window when there is something to set up. Until the setup guide is finished,
     // the window shows the guide.
     let needs_token = !app_state::has_access_token(&handle);

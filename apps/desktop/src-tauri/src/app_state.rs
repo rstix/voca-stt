@@ -102,6 +102,7 @@ pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings
     let shortcut_requested = patch.shortcut.is_some();
     let old = state.settings.lock().unwrap().clone();
     let new = patch.apply_to(&old);
+    new.check()?;
 
     let shortcut_broken = state.shortcut_error.lock().unwrap().is_some();
     if new.shortcut != old.shortcut || (shortcut_broken && shortcut_requested) {
@@ -114,6 +115,9 @@ pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings
             Ok(()) => *state.shortcut_error.lock().unwrap() = None,
             Err(err) => log::warn!("Shortcut still unavailable: {err}"),
         }
+    }
+    if new.language_shortcut != old.language_shortcut {
+        shortcut::activate_language(app, &new.language_shortcut)?;
     }
     // Store the new settings before clearing history, so a dictation finishing right now
     // already sees "keep history" off (see `remember`).
@@ -134,6 +138,20 @@ pub fn set_language(app: &AppHandle, language: Language) -> Result<(), String> {
         ..SettingsPatch::default()
     };
     update_settings(app, patch).map(|_| ())
+}
+
+/// Switches to the other language of the pair (the language shortcut).
+///
+/// Don't call this on the main thread (see `update_settings`).
+pub fn switch_language(app: &AppHandle) -> Result<Language, String> {
+    let state = app.state::<AppState>();
+    let next = {
+        let settings = state.settings.lock().unwrap();
+        settings.language.switched(settings.language_pair)
+    };
+    set_language(app, next)?;
+    log::info!("Language switched to {}", next.code());
+    Ok(next)
 }
 
 pub fn language(app: &AppHandle) -> Language {
