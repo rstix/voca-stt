@@ -1,16 +1,22 @@
 // The settings window: permissions, shortcut, language, paste behaviour and recent dictations.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import { api, errorMessage, useVocaEvent } from "./api";
+import {
+  AppMark,
+  LanguageSelect,
+  PermissionRow,
+  Row,
+  Section,
+  Toggle,
+} from "./components";
+import { Setup } from "./Setup";
 import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import { formatAccelerator } from "./shortcut";
 import {
-  LANGUAGES,
   type HistoryEntry,
-  type Language,
-  type PermissionState,
   type Settings as SettingsData,
   type Snapshot,
   type Status,
@@ -94,6 +100,18 @@ export function Settings() {
   const run = (action: Promise<unknown>) =>
     action.catch((reason: unknown) => setError(errorMessage(reason)));
 
+  if (!settings.setupComplete) {
+    return (
+      <Setup
+        snapshot={snapshot}
+        error={error}
+        save={save}
+        run={run}
+        onAccessTokenChange={(hasAccessToken) => patch({ hasAccessToken })}
+      />
+    );
+  }
+
   return (
     <main className="settings">
       <header className="header">
@@ -146,18 +164,10 @@ export function Settings() {
           />
         </Row>
         <Row label="Language" description="Also switchable from the menu bar.">
-          <select
+          <LanguageSelect
             value={settings.language}
-            onChange={(event) =>
-              void save({ language: event.target.value as Language })
-            }
-          >
-            {LANGUAGES.map((language) => (
-              <option key={language.code} value={language.code}>
-                {language.name}
-              </option>
-            ))}
-          </select>
+            onChange={(language) => void save({ language })}
+          />
         </Row>
       </Section>
 
@@ -213,142 +223,24 @@ export function Settings() {
 
       <footer className="footer">
         <span>Voca {snapshot.version}</span>
-        <button
-          type="button"
-          className="link"
-          onClick={() => run(api.openLogsFolder())}
-        >
-          Open logs
-        </button>
+        <span className="footer-links">
+          <button
+            type="button"
+            className="link"
+            onClick={() => void save({ setupComplete: false })}
+          >
+            Setup guide
+          </button>
+          <button
+            type="button"
+            className="link"
+            onClick={() => run(api.openLogsFolder())}
+          >
+            Open logs
+          </button>
+        </span>
       </footer>
     </main>
-  );
-}
-
-function AppMark() {
-  return (
-    <svg className="app-mark" viewBox="0 0 40 40" aria-hidden>
-      <rect width="40" height="40" rx="10" fill="url(#mark-gradient)" />
-      <defs>
-        <linearGradient id="mark-gradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#4f46e5" />
-          <stop offset="1" stopColor="#9333ea" />
-        </linearGradient>
-      </defs>
-      {[
-        [11, 7],
-        [15.5, 12],
-        [20, 18],
-        [24.5, 12],
-        [29, 7],
-      ].map(([x, h]) => (
-        <rect
-          key={x}
-          x={(x ?? 0) - 1.5}
-          y={20 - (h ?? 0) / 2}
-          width="3"
-          height={h}
-          rx="1.5"
-          fill="#fff"
-        />
-      ))}
-    </svg>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="section">
-      <h2>{title}</h2>
-      <div className="card">{children}</div>
-    </section>
-  );
-}
-
-function Row({
-  label,
-  description,
-  children,
-}: {
-  label: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="row">
-      <div className="row-text">
-        <span className="row-label">{label}</span>
-        {description && <span className="row-description">{description}</span>}
-      </div>
-      <div className="row-control">{children}</div>
-    </div>
-  );
-}
-
-function Toggle({
-  checked,
-  disabled,
-  onChange,
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <input
-      type="checkbox"
-      role="switch"
-      className="switch"
-      checked={checked}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.checked)}
-    />
-  );
-}
-
-const PERMISSION_LABEL: Record<PermissionState, string> = {
-  granted: "Allowed",
-  denied: "Not allowed",
-  restricted: "Blocked by your organisation",
-  notDetermined: "Not asked yet",
-  unsupported: "Not needed here",
-};
-
-function PermissionRow({
-  name,
-  description,
-  state,
-  onRequest,
-  onOpenSettings,
-}: {
-  name: string;
-  description: string;
-  state: PermissionState;
-  onRequest: () => void;
-  onOpenSettings: () => void;
-}) {
-  const ok = state === "granted" || state === "unsupported";
-  return (
-    <Row label={name} description={description}>
-      <span className={`pill-label ${ok ? "is-ok" : "is-missing"}`}>
-        {PERMISSION_LABEL[state]}
-      </span>
-      {state === "notDetermined" && (
-        <button type="button" onClick={onRequest}>
-          Allow…
-        </button>
-      )}
-      {state === "denied" && name === "Accessibility" && (
-        <button type="button" onClick={onRequest}>
-          Allow…
-        </button>
-      )}
-      {(state === "denied" || state === "restricted") && (
-        <button type="button" onClick={onOpenSettings}>
-          Open Settings
-        </button>
-      )}
-    </Row>
   );
 }
 

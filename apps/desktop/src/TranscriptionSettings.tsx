@@ -1,7 +1,7 @@
 // Where recordings go: the Voca server address and the person's access token. The token is
 // write-only here: Rust stores it and only ever reports whether one is set.
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { api, errorMessage } from "./api";
 import type { Account } from "./types";
@@ -11,6 +11,10 @@ interface Props {
   hasAccessToken: boolean;
   onSaveServerUrl: (serverUrl: string) => Promise<boolean>;
   onAccessTokenChange: (hasAccessToken: boolean) => void;
+  /** Told whether the last connection check succeeded (the setup guide uses it). */
+  onConnectionChange?: (connected: boolean) => void;
+  /** Check the connection once when shown, if a token is already saved. */
+  checkOnOpen?: boolean;
 }
 
 /** An address being edited, and the saved address it started from. */
@@ -30,12 +34,19 @@ export function TranscriptionSettings({
   hasAccessToken,
   onSaveServerUrl,
   onAccessTokenChange,
+  onConnectionChange,
+  checkOnOpen = false,
 }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const saving = useRef<Promise<boolean> | null>(null);
   const [token, setToken] = useState("");
   const [tokenError, setTokenError] = useState<string | null>(null);
-  const [check, setCheck] = useState<Check>({ state: "idle" });
+  const [check, setCheckState] = useState<Check>({ state: "idle" });
+  const checkedOnOpen = useRef(false);
+  const setCheck = (next: Check) => {
+    setCheckState(next);
+    onConnectionChange?.(next.state === "ok");
+  };
 
   // An edit is dropped once the saved address changes (it was saved, or changed elsewhere).
   const editing = draft !== null && draft.base === serverUrl ? draft : null;
@@ -66,10 +77,13 @@ export function TranscriptionSettings({
       onAccessTokenChange(await api.setAccessToken(token));
       setToken("");
       setTokenError(null);
-      setCheck({ state: "idle" });
     } catch (reason) {
       setTokenError(errorMessage(reason));
+      return;
     }
+    // Check the new token right away, so a typo shows up now rather than at the next dictation.
+    checkedOnOpen.current = true;
+    void testConnection();
   };
 
   const removeToken = async () => {
@@ -92,6 +106,12 @@ export function TranscriptionSettings({
       setCheck({ state: "failed", message: errorMessage(reason) });
     }
   };
+
+  useEffect(() => {
+    if (!checkOnOpen || !hasAccessToken || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    void testConnection();
+  });
 
   return (
     <>

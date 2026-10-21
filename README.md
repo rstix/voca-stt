@@ -15,7 +15,8 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 
 ## How it works
 
-- Menu-bar app (Tauri 2), no Dock icon.
+- Menu-bar app (Tauri 2), no Dock icon. The first launch walks you through permissions, the
+  server and a practice dictation.
 - Hold **⌃⌥Space** (configurable) to record from the default microphone. When you release, the
   recording is sent to your Voca server and transcribed. The text goes onto the clipboard, Voca
   presses ⌘V for you in the focused app, and then puts your previous clipboard back.

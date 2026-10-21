@@ -42,14 +42,21 @@ and restart the server (Ctrl+C, then `uv run voca-api`).
 
 ## 3. First launch
 
+The first launch shows a three-step setup guide instead of the settings. To see it again later,
+click **Setup guide** at the bottom of Settings.
+
 | Check | Expected |
 | ----- | -------- |
-| Launch Voca | A waveform icon appears in the menu bar. No Dock icon. The Settings window opens because permissions or the token are missing. |
-| Settings → Microphone → "Allow…" | The macOS prompt mentions Voca listening only while you hold the shortcut. After allowing, the row shows "Allowed". |
-| Settings → Accessibility → "Allow…" | macOS offers to open System Settings, and Voca is listed under Accessibility. Turn it on. Within ~2 s the row shows "Allowed" without restarting. |
-| Settings → Transcription: paste the token, **Save** | The field clears and the description says the token is saved. |
-| **Test connection** | "Connected as roman · 0 of 60 minutes used today". |
-| Close the Settings window | Voca keeps running in the menu bar. |
+| Launch Voca | A waveform icon appears in the menu bar. No Dock icon. A window opens with "Welcome to Voca" and three steps. |
+| Step 1 → Microphone → "Allow…" | The macOS prompt mentions Voca listening only while you hold the shortcut. After allowing, the row shows "Allowed". |
+| Step 1 → Accessibility → "Allow…" | macOS offers to open System Settings, and Voca is listed under Accessibility. Turn it on. Within ~2 s the row shows "Allowed" without restarting, and step 1 gets a ✓. |
+| Step 2: paste the token, **Save** | The field clears, the connection is checked by itself: "Connected as roman · 0 of 60 minutes used today", and step 2 gets a ✓. |
+| Step 3: click in the box, hold ⌃⌥Space, say a sentence, release | The text is pasted into the box. "It works…" appears below it, and step 3 gets a ✓. **Done** becomes clickable. |
+| Click **Done** | The window switches to the normal settings. |
+| Quit and relaunch Voca | No window opens (everything is set up). |
+| Settings → **Setup guide**, then quit and relaunch | The guide shows again, and step 2 checks the saved token by itself. |
+| A fresh setup where you click **Skip for now** | The settings appear. They open again at launch while the token or a permission is missing. |
+| Close the window | Voca keeps running in the menu bar. |
 
 ## 4. The dictation loop
 

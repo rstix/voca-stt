@@ -17,6 +17,8 @@ export interface Settings {
   keepHistory: boolean;
   /** The Voca server, e.g. "http://127.0.0.1:8787". */
   serverUrl: string;
+  /** The first-run setup guide was finished or skipped. */
+  setupComplete: boolean;
 }
 
 /** Who an access token belongs to, from the server's /v1/me. */

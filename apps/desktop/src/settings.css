@@ -362,3 +362,86 @@ code {
   font-size: 11px;
   color: var(--subtle);
 }
+
+.footer-links {
+  display: flex;
+  gap: 14px;
+}
+
+/* First-run setup guide (Setup.tsx) */
+
+.step-done {
+  margin-left: 6px;
+  color: var(--ok);
+}
+
+.card-note {
+  margin: 0;
+  padding: 11px 14px 0;
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+.practice {
+  padding: 11px 14px 14px;
+  border-top: 1px solid var(--separator);
+}
+
+.practice p {
+  margin: 0 0 8px;
+}
+
+.practice-box {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  padding: 8px 10px;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  background: var(--bg);
+  resize: vertical;
+}
+
+.practice-box:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.practice .attempt {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.attempt-working {
+  color: var(--subtle);
+}
+
+.attempt-ok {
+  color: var(--ok);
+}
+
+.attempt-problem {
+  color: var(--danger);
+}
+
+.setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+
+button.primary {
+  padding: 6px 18px;
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 500;
+}
+
+button.primary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
