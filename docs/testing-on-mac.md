@@ -5,8 +5,12 @@ Sections 3–5 check the app itself; section 6 checks transcription.
 
 **Milestone 1 run (20 Oct 2026, CI build):** the shortcut, microphone, pasting in Slack,
 VS Code and Chrome, clipboard restore and the indicator worked. Never checked yet: full-screen
-apps, other Spaces, multiple displays, the language switch, Bluetooth microphones and section 5.
-Nothing from Milestone 2 (sections 2 and 6) has been run on a Mac yet.
+apps, other Spaces, multiple displays, Bluetooth microphones and section 5.
+
+**Milestone 2 run (21 Oct 2026):** `voca-api setup`, Settings → Transcription with Test
+connection, test-mode dictation, and real Deepgram transcription worked. Czech came out well.
+Never checked yet: the failure rows in section 6, long dictations, the daily limit, and whether
+first words get cut off.
 
 ## 1. Get the app
 

@@ -7,10 +7,11 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 > (`services/api`), which sends them to Deepgram Nova-3 and returns the text. Run the server on
 > your Mac; hosting it for friends comes later.
 >
-> **Tested on a Mac (Milestone 1 build):** the shortcut, microphone, pasting at the cursor in
-> Slack, VS Code and Chrome without stealing focus, clipboard restore and the indicator.
-> **Not yet tested on a Mac:** anything from Milestone 2, i.e. real transcription and the new
-> Settings. See [Testing on a Mac](docs/testing-on-mac.md).
+> **Tested on a Mac:** the shortcut, microphone, pasting at the cursor in Slack, VS Code and
+> Chrome without stealing focus, clipboard restore and the indicator (Milestone 1). Server setup,
+> Settings → Transcription, and real transcription through Deepgram, including Czech (Milestone 2).
+> **Not yet tested on a Mac:** the transcription error messages, long dictations and the daily
+> limit. See [Testing on a Mac](docs/testing-on-mac.md).
 
 ## How it works
 
@@ -66,7 +67,7 @@ Then paste your token in Voca Settings → Transcription and follow
 ## Roadmap
 
 1. ✅ **Desktop foundation**: the full flow with a placeholder transcript.
-2. **Transcription** (this milestone). A FastAPI service with a token and daily limit per person,
+2. ✅ **Transcription**. A FastAPI service with a token and daily limit per person,
    Deepgram Nova-3 transcribing each recording after release, and a provider interface so other
    speech services can be swapped in.
 3. **Polished dictation loop.** Optional streaming, onboarding, more error handling.
