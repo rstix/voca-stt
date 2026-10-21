@@ -14,6 +14,11 @@
 //! Every recording gets a new session id. Events that belong to an older session — a late
 //! transcript, a slow audio thread, a stale timer — no longer match and are ignored, which is
 //! what makes duplicate and late events harmless.
+//!
+//! When transcription fails, the machine keeps the recording (in memory only) so it can be sent
+//! again with [`Event::RetryRequested`], which goes from Idle, Finished or Error straight to
+//! Finalizing with a new session. Only the latest recording can be retried: it is dropped once a
+//! newer recording finishes, or when the retry gets it transcribed.
 
 use std::time::{Duration, Instant};
 
@@ -100,7 +105,12 @@ pub enum Event {
     TranscriptFailed {
         session: SessionId,
         message: String,
+        /// The recording, handed back so it can be retried. `None` when retrying can't help
+        /// (a silent recording).
+        clip: Option<AudioClip>,
     },
+    /// Send the last failed recording again ("Retry Last Dictation" in the menu).
+    RetryRequested,
     InsertFinished {
         session: SessionId,
         result: Result<Outcome, String>,
@@ -122,6 +132,7 @@ impl Event {
             Event::AudioCaptured { .. } => "AudioCaptured",
             Event::TranscriptReady { .. } => "TranscriptReady",
             Event::TranscriptFailed { .. } => "TranscriptFailed",
+            Event::RetryRequested => "RetryRequested",
             Event::InsertFinished { .. } => "InsertFinished",
             Event::DisplayElapsed { .. } => "DisplayElapsed",
         }
@@ -166,6 +177,14 @@ pub enum Effect {
 pub struct Machine {
     state: State,
     last_session: SessionId,
+    /// The latest recording, if transcribing it failed.
+    failed: Option<FailedRecording>,
+}
+
+#[derive(Debug)]
+struct FailedRecording {
+    clip: AudioClip,
+    language: Language,
 }
 
 impl Default for Machine {
@@ -173,6 +192,7 @@ impl Default for Machine {
         Machine {
             state: State::Idle,
             last_session: 0,
+            failed: None,
         }
     }
 }
@@ -180,6 +200,11 @@ impl Default for Machine {
 impl Machine {
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether there is a failed recording that [`Event::RetryRequested`] would send again.
+    pub fn can_retry(&self) -> bool {
+        self.failed.is_some()
     }
 
     pub fn handle(&mut self, event: Event) -> Vec<Effect> {
@@ -263,14 +288,18 @@ impl Machine {
                     session: captured,
                     clip,
                 },
-            ) if captured == session => (
-                State::Finalizing { session, language },
-                vec![Transcribe {
-                    session,
-                    language,
-                    clip,
-                }],
-            ),
+            ) if captured == session => {
+                // A newer recording replaces the one that could be retried.
+                self.failed = None;
+                (
+                    State::Finalizing { session, language },
+                    vec![Transcribe {
+                        session,
+                        language,
+                        clip,
+                    }],
+                )
+            }
 
             (
                 State::Finalizing { session, language },
@@ -309,18 +338,43 @@ impl Machine {
             }
 
             (
-                State::Finalizing { session, .. },
+                State::Finalizing { session, language },
                 Event::TranscriptFailed {
                     session: failed,
                     message,
+                    clip,
                 },
-            ) if failed == session => (
-                State::Error { session, message },
-                vec![ClearAfter {
-                    session,
-                    delay: ERROR_DISPLAY,
-                }],
-            ),
+            ) if failed == session => {
+                self.failed = clip.map(|clip| FailedRecording { clip, language });
+                (
+                    State::Error { session, message },
+                    vec![ClearAfter {
+                        session,
+                        delay: ERROR_DISPLAY,
+                    }],
+                )
+            }
+
+            // Send the failed recording again, in the language it was recorded in. Ignored while
+            // busy, and when there is nothing to retry.
+            (
+                state @ (State::Idle | State::Finished { .. } | State::Error { .. }),
+                Event::RetryRequested,
+            ) => match self.failed.take() {
+                Some(FailedRecording { clip, language }) => {
+                    self.last_session += 1;
+                    let session = self.last_session;
+                    (
+                        State::Finalizing { session, language },
+                        vec![Transcribe {
+                            session,
+                            language,
+                            clip,
+                        }],
+                    )
+                }
+                None => (state, vec![]),
+            },
 
             (
                 State::Inserting { session },
@@ -744,6 +798,7 @@ mod tests {
         machine.handle(Event::TranscriptFailed {
             session: 1,
             message: "Network is down".into(),
+            clip: Some(clip()),
         });
         assert_eq!(
             machine.state(),
@@ -752,6 +807,157 @@ mod tests {
                 message: "Network is down".into()
             }
         );
+        assert!(machine.can_retry());
+    }
+
+    /// A machine whose session-1 recording (in Czech) failed to transcribe.
+    fn failed(t0: Instant) -> Machine {
+        let mut machine = Machine::default();
+        machine.handle(Event::ShortcutPressed {
+            language: Language::Cs,
+            at: t0,
+        });
+        machine.handle(Event::ShortcutReleased {
+            session: None,
+            at: t0 + Duration::from_secs(2),
+        });
+        machine.handle(Event::AudioCaptured {
+            session: 1,
+            clip: clip(),
+        });
+        machine.handle(Event::TranscriptFailed {
+            session: 1,
+            message: "Can't reach the Voca server.".into(),
+            clip: Some(clip()),
+        });
+        machine
+    }
+
+    #[test]
+    fn retry_sends_the_failed_recording_again() {
+        let mut machine = failed(Instant::now());
+        // Straight from the error on screen: a new session, in the recording's own language.
+        let effects = machine.handle(Event::RetryRequested);
+        assert_eq!(
+            effects,
+            vec![Effect::Transcribe {
+                session: 2,
+                language: Language::Cs,
+                clip: clip()
+            }]
+        );
+        assert_eq!(
+            machine.state(),
+            &State::Finalizing {
+                session: 2,
+                language: Language::Cs
+            }
+        );
+        assert!(!machine.can_retry());
+
+        // Success continues like any dictation.
+        let effects = machine.handle(Event::TranscriptReady {
+            session: 2,
+            text: "Dobrý den.".into(),
+        });
+        assert!(matches!(
+            effects[..],
+            [Effect::Remember { .. }, Effect::Insert { session: 2, .. }]
+        ));
+    }
+
+    #[test]
+    fn retry_works_after_the_error_is_gone() {
+        let mut machine = failed(Instant::now());
+        machine.handle(Event::DisplayElapsed { session: 1 });
+        assert_eq!(machine.state(), &State::Idle);
+        assert_eq!(machine.handle(Event::RetryRequested).len(), 1);
+    }
+
+    #[test]
+    fn a_retry_that_fails_again_can_be_retried() {
+        let mut machine = failed(Instant::now());
+        machine.handle(Event::RetryRequested);
+        machine.handle(Event::TranscriptFailed {
+            session: 2,
+            message: "Still down.".into(),
+            clip: Some(clip()),
+        });
+        assert!(machine.can_retry());
+        assert!(matches!(
+            machine.handle(Event::RetryRequested)[..],
+            [Effect::Transcribe { session: 3, .. }]
+        ));
+    }
+
+    #[test]
+    fn nothing_to_retry_is_ignored() {
+        let mut machine = Machine::default();
+        assert!(machine.handle(Event::RetryRequested).is_empty());
+        assert_eq!(machine.state(), &State::Idle);
+
+        // A silent recording isn't kept: retrying it can't help.
+        let mut machine = finalizing(Instant::now());
+        machine.handle(Event::TranscriptFailed {
+            session: 1,
+            message: "No sound from the mic.".into(),
+            clip: None,
+        });
+        assert!(!machine.can_retry());
+        assert!(machine.handle(Event::RetryRequested).is_empty());
+    }
+
+    #[test]
+    fn retry_is_ignored_while_busy_and_kept_for_later() {
+        let t0 = Instant::now();
+        let mut machine = failed(t0);
+        machine.handle(Event::ShortcutPressed {
+            language: EN,
+            at: t0,
+        });
+        assert!(machine.handle(Event::RetryRequested).is_empty());
+        assert!(matches!(
+            machine.state(),
+            State::Recording { session: 2, .. }
+        ));
+        // An accidental tap doesn't throw the failed recording away.
+        machine.handle(Event::ShortcutReleased {
+            session: None,
+            at: t0 + Duration::from_millis(50),
+        });
+        assert!(machine.can_retry());
+    }
+
+    #[test]
+    fn a_newer_recording_replaces_the_failed_one() {
+        let t0 = Instant::now();
+        let mut machine = failed(t0);
+        machine.handle(Event::ShortcutPressed {
+            language: EN,
+            at: t0,
+        });
+        machine.handle(Event::ShortcutReleased {
+            session: None,
+            at: t0 + Duration::from_secs(2),
+        });
+        machine.handle(Event::AudioCaptured {
+            session: 2,
+            clip: clip(),
+        });
+        assert!(!machine.can_retry());
+    }
+
+    #[test]
+    fn a_late_failure_from_an_old_session_is_not_kept() {
+        let t0 = Instant::now();
+        let mut machine = finalizing(t0);
+        machine.handle(Event::CancelRequested);
+        machine.handle(Event::TranscriptFailed {
+            session: 1,
+            message: "Too late.".into(),
+            clip: Some(clip()),
+        });
+        assert!(!machine.can_retry());
     }
 
     #[test]

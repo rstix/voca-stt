@@ -9,8 +9,12 @@ apps, other Spaces, multiple displays, Bluetooth microphones and section 5.
 
 **Milestone 2 run (21 Oct 2026):** `voca-api setup`, Settings → Transcription with Test
 connection, test-mode dictation, and real Deepgram transcription worked. Czech came out well.
-Never checked yet: the failure rows in section 6, long dictations, the daily limit, and whether
-first words get cut off.
+Never checked yet: the failure rows in section 6, long dictations and the daily limit. The log
+showed the microphone delivering audio 57–136 ms after the shortcut, so cut-off first words
+should be rare.
+
+**Milestone 3 setup guide run (21 Oct 2026):** the whole guide in section 3 worked, including
+the practice dictation landing in the box and each step's ✓.
 
 ## 1. Get the app
 
@@ -111,7 +115,10 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | Dictate in Czech (language: Čeština) | Czech text with diacritics. Note the quality, and whether English words mixed in come out right. |
 | Start speaking the moment you press | Note whether the first word is missing. The log line "Microphone delivered audio N ms after the shortcut" says how long the mic took. |
 | Long dictation (1–2 minutes) | Works; "Transcribing…" lasts a few seconds. |
-| Stop the server (Ctrl+C), dictate | Pill: "Can't reach the Voca server at http://127.0.0.1:8787. Is it running?" |
+| Stop the server (Ctrl+C), dictate a sentence | Pill: "Can't reach the Voca server at http://127.0.0.1:8787. Is it running?" |
+| Open the menu-bar menu | **Retry Last Dictation** is enabled. |
+| Start the server again, click into a text field, menu bar → **Retry Last Dictation** | The pill shows "Transcribing…", and the sentence from before is pasted. Retry Last Dictation is greyed out again. |
+| Stop the server, dictate (fails), start it, dictate something new | The new dictation works, and Retry Last Dictation is greyed out (only the latest recording is kept). |
 | Settings → Transcription → Remove the token, dictate | Pill: "Add your access token in Voca Settings → Transcription." |
 | Save a made-up token | The connection is checked by itself: "The server didn't accept this access token. Check it in Voca Settings." |
 | Put a wrong `DEEPGRAM_API_KEY` in `.env`, restart the server, dictate | Pill: "The server's Deepgram API key was rejected. Check DEEPGRAM_API_KEY on the server." |

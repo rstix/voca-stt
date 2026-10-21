@@ -39,7 +39,8 @@ Milestone status lives in `README.md` (Roadmap). Architecture and decisions are 
 
 - Never log dictated text, audio or secrets. Log phases and outcomes only (`Event::name()`,
   `controller::describe`).
-- Audio stays in memory and is never written to disk.
+- Audio stays in memory and is never written to disk. The only recording kept after a dictation
+  is the latest one whose transcription failed, for "Retry Last Dictation" (`state.rs`).
 - No API keys in the desktop app or in git. The Deepgram key lives only on the server, in
   environment variables documented in `services/api/.env.example`.
 - The server never logs or stores audio, transcripts, tokens or the Deepgram key (there's a test

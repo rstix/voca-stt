@@ -1,4 +1,7 @@
-//! The menu-bar icon and its menu: status, language switch, recent dictations, settings, quit.
+//! The menu-bar icon and its menu: status, retrying a failed dictation, language switch, recent
+//! dictations, settings, quit.
+
+use std::sync::atomic::Ordering;
 
 use tauri::{
     AppHandle, Manager, Wry,
@@ -69,6 +72,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let settings = state.settings.lock().unwrap().clone();
     let status = state.status.lock().unwrap().clone();
     let shortcut_error = state.shortcut_error.lock().unwrap().clone();
+    let retry_available = state.retry_available.load(Ordering::Relaxed);
     let recent: Vec<Entry> = state
         .history
         .lock()
@@ -90,6 +94,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "cancel",
         "Cancel Recording",
         matches!(status, StateView::Recording { .. }),
+        None::<&str>,
+    )?;
+    let busy = matches!(
+        status,
+        StateView::Recording { .. } | StateView::Finalizing { .. } | StateView::Inserting
+    );
+    let retry_item = MenuItem::with_id(
+        app,
+        "retry",
+        "Retry Last Dictation",
+        retry_available && !busy,
         None::<&str>,
     )?;
 
@@ -146,6 +161,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &status_item,
             &cancel_item,
+            &retry_item,
             &PredefinedMenuItem::separator(app)?,
             &language_menu,
             &recent_menu,
@@ -206,6 +222,12 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         app.state::<AppState>()
             .controller
             .send(Event::CancelRequested);
+        Ok(())
+    } else if id == "retry" {
+        // Pastes into whichever app has focus; choosing a menu-bar item doesn't change it.
+        app.state::<AppState>()
+            .controller
+            .send(Event::RetryRequested);
         Ok(())
     } else if let Some(code) = id.strip_prefix("language:") {
         if let Some(language) = Language::ALL
