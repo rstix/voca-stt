@@ -91,12 +91,20 @@ level meter, elapsed time and language while recording, then a spinner, then the
 Started and stopped from the menu bar or Settings → Meetings, separately from dictation (both
 can run at once).
 
-- `recorder.rs` opens the microphone with the same code as dictation (`audio::Microphone`), but
+- `recorder.rs` opens the microphone with the same code as dictation (`audio::AudioInput`), but
   every quarter second it resamples what came in to 16 kHz (`wav::Resampler`, which works on
   pieces) and appends it to `mic.pcm` in the meeting's folder. Memory use stays flat however long
   the meeting, and a crash loses at most a quarter second.
+- On macOS it also records everything the Mac plays to `system.pcm`, the same way. A Core Audio
+  process tap (`macos/system_audio.rs`) mixes all apps' audio, whatever it plays through; Voca
+  creates a private aggregate device with the tap as its input, and cpal records from it like a
+  microphone. If the Mac's audio delivers nothing for half a second (no app playing), the file is
+  filled with silence so it stays in step with the microphone. If it can't start, the meeting is
+  recorded from the microphone alone, with a note.
 - Stopping sends the meeting to be transcribed in the background: `flac.rs` packs the recording
-  into FLAC a block at a time (`flacenc`, pure Rust; about half the size, lossless), and
+  into FLAC a block at a time (`flacenc`, pure Rust; about half the size, lossless), the
+  microphone as channel 0 and the Mac's audio as channel 1. A silent Mac channel (usually: macOS
+  didn't allow recording it) is left out, with a note on the meeting. Then
   `transcribe::transcribe_meeting` uploads it to `/v1/meetings`. The transcript is saved as
   `transcript.json` and the recording is deleted.
 - A meeting's status (`model.rs`): recording → transcribing → done, or failed (the recording is
@@ -105,8 +113,12 @@ can run at once).
 - One meeting records at a time. Recordings under 2 seconds are thrown away, and recording stops
   at 4 hours (the server's limit). The menu bar shows the elapsed time.
 - Speakers: with one channel (the microphone), everyone is "Speaker N", numbered in the order
-  they first spoke. With two (a later version adds the Mac's audio), channel 0 is "You". Names
-  given to speakers are stored per meeting.
+  they first spoke. With two, channel 0 is "You" and the others are "Speaker N". Names given to
+  speakers are stored per meeting.
+- Echoes: without headphones the microphone also hears the others, so their words come back on
+  channel 0. When showing or copying a transcript, a microphone segment is left out if most of its
+  words were heard from the Mac within a second (`model::heard`). `transcript.json` keeps
+  everything.
 - Every change to a meeting's files happens under one lock (`Meetings::changes`), which is never
   held while waiting for the main thread.
 
@@ -118,7 +130,7 @@ All files live in `~/Library/Application Support/com.vocastt.desktop/`:
 - `history.json`: the last 20 dictations (text, language, time). Turning "Keep recent
   dictations" off deletes them. Dictation audio is never stored.
 - `meetings/<id>/`: one folder per meeting (owner-only): `meta.json`, `transcript.json`, and
-  the recording (`mic.pcm`) until the meeting is transcribed.
+  the recording (`mic.pcm`, `system.pcm`) until the meeting is transcribed.
 
 Logs are in `~/Library/Logs/com.vocastt.desktop/`. They contain phases and errors, never
 dictated text.
@@ -155,3 +167,4 @@ dictated text.
 | 26 | Meeting notes are transcribed after the meeting, from two channels, with Deepgram telling speakers apart | The owner wanted a transcript with speakers, not live text. Recording the microphone and the computer's audio as separate channels makes "you" certain; Deepgram's `diarize` numbers the others. The server endpoint (`/v1/meetings`) takes FLAC or WAV up to 4 hours, has its own daily allowance, and checks the length a FLAC file states against its frames (each frame header says how many samples it holds), so a header can't under-report a recording to get past the daily allowance or the 4-hour cap. Usage is then settled with the length Deepgram measured. |
 | 27 | A second global shortcut switches between two chosen languages, and the menu bar shows the current one | The owner dictates in English and Czech and wanted to switch without the menu. It's registered with the same plugin as the dictation shortcut; the handler only reads an atomic and switches on another thread (settings changes must not run on the main thread). Showing `EN`/`CS` next to the icon makes the current language visible before dictating. |
 | 28 | Meeting audio is written to disk while recording, and deleted once transcribed | A meeting can last hours: kept in memory, it would use gigabytes and be lost in a crash. The owner agreed to meeting audio on disk. It stays in the app's data folder (readable only by the user) until the transcript is saved, so a failed upload can be sent again, and is then deleted. Uploads are FLAC: about 1 MB a minute for one channel, half of the raw size, and Deepgram takes it as is. |
+| 29 | The Mac's own audio comes from a Core Audio process tap on all apps, recorded through a private aggregate device with cpal | Records the others in a call even on headphones, without a virtual audio driver to install. cpal can record an output device itself, but only when that device has no microphone; with a USB headset or AirPods it would record their microphone instead. A global tap works whatever the audio plays through, and cpal records it by the aggregate device's UID, so all capture code is shared with the microphone. macOS asks once (System Audio Recording); refused, it delivers silence, which the meeting notes detect and explain. Echoes of the others on the microphone are removed by matching words, not by echo cancellation, so nothing changes in what is recorded. |

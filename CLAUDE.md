@@ -42,8 +42,9 @@ Milestone status lives in `README.md` (Roadmap). Architecture and decisions are 
 - Dictation audio stays in memory and is never written to disk. The only recording kept after a
   dictation is the latest one whose transcription failed, for "Retry Last Dictation"
   (`state.rs`).
-- Meeting notes are the exception: the owner agreed to the meeting's audio being written to the
-  app's data folder while recording (`meetings/`). It is deleted once the transcript is saved.
+- Meeting notes are the exception: the owner agreed to the meeting's audio (the microphone and
+  the Mac's own audio) being written to the app's data folder while recording (`meetings/`). It
+  is deleted once the transcript is saved.
 - No API keys in the desktop app or in git. The Deepgram key lives only on the server, in
   environment variables documented in `services/api/.env.example`.
 - The server never logs or stores audio, transcripts, tokens or the Deepgram key (there's a test

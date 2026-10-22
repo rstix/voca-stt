@@ -18,6 +18,12 @@ pub const MIN_MEETING: Duration = Duration::from_secs(2);
 /// A new paragraph starts after this long, even if the same person is still talking.
 const MAX_PARAGRAPH_SECONDS: f64 = 60.0;
 const MAX_NAME_CHARS: usize = 60;
+/// How far apart (seconds) the same words can be heard on the two channels and still count as an
+/// echo: the speakers' sound reaching the microphone.
+const ECHO_SECONDS: f64 = 1.0;
+/// Share of a microphone segment's words that must also be heard from the Mac for it to count as
+/// an echo.
+const ECHO_WORDS: f64 = 0.6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -71,6 +77,9 @@ pub struct Meeting {
     /// Names given to speakers, by speaker key (see [`speakers`]).
     #[serde(default)]
     pub speaker_names: BTreeMap<String, String>,
+    /// Something the person should know about the recording (say, the Mac's audio was missing).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// What the server heard: who spoke when. Saved as `transcript.json`.
@@ -124,11 +133,62 @@ fn speaker_key(segment: &Segment, channels: u8) -> String {
     }
 }
 
+/// The segments to show: all of them, except that with two channels, what the microphone picked up
+/// from the Mac's speakers is left out. Without headphones the microphone hears the others too, so
+/// their words would otherwise show up twice, once as "You".
+fn heard(transcript: &Transcript) -> Vec<&Segment> {
+    if transcript.channels < 2 {
+        return transcript.segments.iter().collect();
+    }
+    transcript
+        .segments
+        .iter()
+        .filter(|segment| segment.channel != 0 || !is_echo(segment, &transcript.segments))
+        .collect()
+}
+
+/// Whether most of a microphone segment's words were heard from the Mac at about the same time.
+fn is_echo(mic: &Segment, segments: &[Segment]) -> bool {
+    let said = words(&mic.text);
+    if said.is_empty() {
+        return false;
+    }
+    let mut from_the_mac: Vec<String> = segments
+        .iter()
+        .filter(|other| other.channel != 0)
+        .filter(|other| {
+            other.start <= mic.end + ECHO_SECONDS && mic.start <= other.end + ECHO_SECONDS
+        })
+        .flat_map(|other| words(&other.text))
+        .collect();
+    let mut matched = 0;
+    for word in &said {
+        if let Some(at) = from_the_mac.iter().position(|heard| heard == word) {
+            from_the_mac.swap_remove(at);
+            matched += 1;
+        }
+    }
+    matched as f64 >= said.len() as f64 * ECHO_WORDS
+}
+
+/// Lowercase words without punctuation, for comparing what was said.
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|word| {
+            word.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 /// Everyone who spoke, in the order they first spoke, with the names given to them or "You",
 /// "Speaker 1", "Speaker 2"…
 pub fn speakers(transcript: &Transcript, names: &BTreeMap<String, String>) -> Vec<Speaker> {
     let mut keys: Vec<String> = Vec::new();
-    for segment in &transcript.segments {
+    for segment in heard(transcript) {
         let key = speaker_key(segment, transcript.channels);
         if !keys.contains(&key) {
             keys.push(key);
@@ -154,7 +214,7 @@ pub fn speakers(transcript: &Transcript, names: &BTreeMap<String, String>) -> Ve
 /// went by).
 pub fn paragraphs(transcript: &Transcript) -> Vec<Paragraph> {
     let mut paragraphs: Vec<(f64, Paragraph)> = Vec::new();
-    for segment in &transcript.segments {
+    for segment in heard(transcript) {
         let text = segment.text.trim();
         if text.is_empty() {
             continue;
@@ -261,6 +321,7 @@ mod tests {
             duration_seconds: 120.0,
             status: Status::Done,
             speaker_names: BTreeMap::new(),
+            note: None,
         }
     }
 
@@ -310,6 +371,47 @@ mod tests {
             .map(|speaker| speaker.name)
             .collect();
         assert_eq!(names, ["Speaker 1", "You", "Speaker 2"]);
+    }
+
+    #[test]
+    fn the_others_heard_through_the_microphone_are_not_shown_twice() {
+        let mut echo = segment(0.3, 0, 0, "can you hear me now?");
+        echo.end = 2.4;
+        let transcript = Transcript {
+            channels: 2,
+            segments: vec![
+                segment(0.0, 1, 0, "Can you hear me now?"),
+                echo,
+                segment(2.5, 0, 0, "Yes, I can."),
+                segment(5.0, 1, 0, "Sounds good."),
+                segment(5.2, 0, 0, "I think we should ship on Friday."),
+            ],
+        };
+        let said: Vec<(String, String)> = paragraphs(&transcript)
+            .into_iter()
+            .map(|p| (p.speaker, p.text))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("1-0".to_string(), "Can you hear me now?".to_string()),
+                ("you".to_string(), "Yes, I can.".to_string()),
+                ("1-0".to_string(), "Sounds good.".to_string()),
+                (
+                    "you".to_string(),
+                    "I think we should ship on Friday.".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn with_one_microphone_nothing_counts_as_an_echo() {
+        let transcript = Transcript {
+            channels: 1,
+            segments: vec![segment(0.0, 0, 0, "Hello."), segment(0.5, 0, 1, "Hello.")],
+        };
+        assert_eq!(paragraphs(&transcript).len(), 2);
     }
 
     #[test]

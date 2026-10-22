@@ -3,7 +3,8 @@
 //!
 //! - `model`: meetings and transcripts, and the rules for them (pure, unit-tested).
 //! - `store`: the meetings folder on disk.
-//! - `recorder`: the microphone, written to disk while the meeting goes on.
+//! - `recorder`: the microphone and the Mac's own audio (macOS), written to disk while the
+//!   meeting goes on.
 //! - `flac`: packs a recording for upload.
 //!
 //! The audio goes to disk as it is recorded, so quitting (or a crash) keeps it: the meeting then
@@ -179,7 +180,7 @@ pub fn start(app: &AppHandle) -> Result<MeetingId, String> {
 }
 
 fn start_recording(app: &AppHandle, meetings: &Meetings) -> Result<MeetingId, String> {
-    let _held = meetings.changes.lock().unwrap();
+    let held = meetings.changes.lock().unwrap();
     if meetings.live.lock().unwrap().recording.is_some() {
         return Err("A meeting is already being recorded.".to_string());
     }
@@ -194,13 +195,24 @@ fn start_recording(app: &AppHandle, meetings: &Meetings) -> Result<MeetingId, St
         let app = handle.clone();
         thread::spawn(move || stop(&app, Some(id), Some(message)));
     });
-    let recorder = match Recorder::start(meetings.store.mic_path(id), on_error) {
-        Ok(recorder) => recorder,
+    // The Mac's own audio (the others in a call) can only be recorded on macOS.
+    let system = meetings.store.system_path(id);
+    let computer_audio = cfg!(target_os = "macos").then_some(system.as_path());
+    let started = match Recorder::start(&meetings.store.mic_path(id), computer_audio, on_error) {
+        Ok(started) => started,
         Err(message) => {
             let _ = meetings.store.delete(id);
             return Err(message);
         }
     };
+    let recorder = started.recorder;
+    if let Some(problem) = started.computer_audio_problem {
+        let _ = std::fs::remove_file(&system);
+        let note = format!("Only your microphone was recorded. {problem}");
+        if let Err(err) = meetings.modify(&held, id, |meeting| meeting.note = Some(note)) {
+            log::warn!("Couldn't save meeting {id}: {err}");
+        }
+    }
     meetings.live.lock().unwrap().recording = Some(Recording {
         id,
         started: Instant::now(),
@@ -345,22 +357,26 @@ fn send_for_transcription(app: &AppHandle, id: MeetingId) {
 
         let meetings = app.state::<Meetings>();
         let held = meetings.changes.lock().unwrap();
-        let status = match result {
-            Ok(segments) => {
+        let (status, note) = match result {
+            Ok((segments, note)) => {
                 log::info!(
                     "Meeting {id} transcribed ({segments} segments) in {} s",
                     started.elapsed().as_secs()
                 );
                 // The transcript is saved, so the recording can go.
                 meetings.store.delete_audio(id);
-                Status::Done
+                (Status::Done, note)
             }
             Err(message) => {
                 log::warn!("Meeting {id} couldn't be transcribed: {message}");
-                Status::Failed { message }
+                (Status::Failed { message }, None)
             }
         };
-        if let Err(err) = meetings.modify(&held, id, |meeting| meeting.status = status) {
+        let saved = meetings.modify(&held, id, |meeting| {
+            meeting.status = status;
+            meeting.note = note.or(meeting.note.take());
+        });
+        if let Err(err) = saved {
             log::warn!("Couldn't save meeting {id}: {err}");
         }
         meetings.live.lock().unwrap().transcribing -= 1;
@@ -369,11 +385,12 @@ fn send_for_transcription(app: &AppHandle, id: MeetingId) {
     });
 }
 
-/// Packs, uploads and saves the transcript. Returns how many segments it has.
-fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<usize, String> {
+/// Packs, uploads and saves the transcript. Returns how many segments it has, and a note for the
+/// meeting if the Mac's audio was silent.
+fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<(usize, Option<String>), String> {
     let meetings = app.state::<Meetings>();
     let meeting = meetings.store.load(id).ok_or(GONE)?;
-    let inputs = vec![meetings.store.mic_path(id)];
+    let (inputs, note) = channels(&meetings.store, id)?;
     let upload = meetings.store.upload_path(id);
     let result = flac::encode(&inputs, &upload).and_then(|encoded| {
         if encoded.peak_dbfs < transcribe::SILENCE_DBFS {
@@ -392,7 +409,26 @@ fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<usize, String> {
         segments: result?,
     };
     meetings.store.save_transcript(id, &transcript)?;
-    Ok(transcript.segments.len())
+    Ok((transcript.segments.len(), note))
+}
+
+/// The recordings to send: the microphone, and the Mac's audio if it has any sound. Silent, it
+/// would only mislabel everyone as "You"; that usually means macOS didn't allow recording it.
+fn channels(store: &Store, id: MeetingId) -> Result<(Vec<PathBuf>, Option<String>), String> {
+    let mut inputs = vec![store.mic_path(id)];
+    let system = store.system_path(id);
+    if !system.exists() {
+        return Ok((inputs, None));
+    }
+    if flac::peak_dbfs(&system)? < transcribe::SILENCE_DBFS {
+        log::info!("Meeting {id}: the Mac's audio was silent; sending the microphone only");
+        let note = "Only the microphone had sound. If this was a call, allow Voca to record your \
+                    Mac's audio in System Settings → Privacy & Security → Screen & System Audio \
+                    Recording.";
+        return Ok((inputs, Some(note.to_string())));
+    }
+    inputs.push(system);
+    Ok((inputs, None))
 }
 
 /// Deletes a meeting, its transcript and any recording kept.

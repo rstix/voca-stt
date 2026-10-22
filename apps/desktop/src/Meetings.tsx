@@ -79,7 +79,7 @@ export function Meetings({ language, onLanguageChange }: Props) {
             </Row>
             <Row
               label="Meeting notes"
-              description="Records your microphone until you stop it, then writes down who said what. Let everyone know you're recording."
+              description="Records your microphone and your Mac's audio (the others in a call) until you stop it, then writes down who said what. Let everyone know you're recording."
             >
               <button
                 type="button"
@@ -185,6 +185,9 @@ function MeetingRow({
         {status.state === "failed" && (
           <span className="row-error">{status.message}</span>
         )}
+        {meeting.note && (
+          <span className="row-description">{meeting.note}</span>
+        )}
       </div>
       <div className="row-control">
         {status.state === "done" && (
@@ -269,6 +272,9 @@ function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
             {meetingLength(detail.meeting.durationSeconds)} ·{" "}
             {detail.meeting.language.toUpperCase()}
           </p>
+          {detail.meeting.note && (
+            <p className="banner">{detail.meeting.note}</p>
+          )}
 
           {detail.speakers.length > 0 && (
             <Section title="Speakers">

@@ -2,8 +2,9 @@
 //!
 //! A [`Recorder`] opens the default input device and collects mono samples in memory until it
 //! is stopped. Dictation audio is never written to disk. The stream lives on its own thread
-//! because CoreAudio streams can't be moved between threads. Meeting notes use [`Microphone`]
-//! directly, taking the audio every moment to write it to disk (see `meetings`).
+//! because CoreAudio streams can't be moved between threads. Meeting notes use [`AudioInput`]
+//! directly, for the microphone and the Mac's own audio, taking the audio every moment to write it
+//! to disk (see `meetings`).
 
 use std::{
     sync::{
@@ -92,7 +93,7 @@ fn capture(
     requested_at: Instant,
 ) -> Result<AudioClip, String> {
     // Recording stops at MAX_RECORDING anyway; this just bounds memory if it doesn't.
-    let microphone = Microphone::open(MAX_RECORDING.as_secs() + 10, level, on_error)?;
+    let microphone = AudioInput::microphone(MAX_RECORDING.as_secs() + 10, level, on_error)?;
 
     // Wait until `stop()` is called (or the Recorder is dropped).
     let _ = stopped.recv();
@@ -113,36 +114,121 @@ fn capture(
     })
 }
 
-/// An open microphone and the audio it has delivered so far (mono, -1.0..=1.0). CoreAudio
-/// streams can't be moved between threads, so it must stay on the thread that opened it.
-pub struct Microphone {
+/// What an [`AudioInput`] records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Microphone,
+    /// Everything the Mac plays: the other people in a call (macOS only).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ComputerAudio,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::Microphone => "the microphone",
+            Source::ComputerAudio => "your Mac's audio",
+        }
+    }
+
+    fn access_denied(self) -> String {
+        match self {
+            Source::Microphone => {
+                "Microphone access is off. Allow Voca in System Settings → \
+                                   Privacy & Security → Microphone."
+            }
+            Source::ComputerAudio => {
+                "Voca isn't allowed to record your Mac's audio. Allow it in \
+                                      System Settings → Privacy & Security → Screen & System Audio \
+                                      Recording."
+            }
+        }
+        .to_string()
+    }
+
+    fn stopped(self, err: &cpal::Error) -> String {
+        match self {
+            Source::Microphone => format!("The microphone stopped working: {err}"),
+            Source::ComputerAudio => format!("Recording your Mac's audio stopped: {err}"),
+        }
+    }
+}
+
+/// An open audio input and what it has delivered so far (mono, -1.0..=1.0). CoreAudio streams
+/// can't be moved between threads, so it must stay on the thread that opened it.
+pub struct AudioInput {
     stream: cpal::Stream,
     pub sample_rate: u32,
     samples: Arc<Mutex<Vec<f32>>>,
     first_audio: Arc<OnceLock<Instant>>,
+    /// For the Mac's audio: the tap the stream records from, removed after the stream stops.
+    #[cfg(target_os = "macos")]
+    computer_audio: Option<crate::macos::system_audio::ComputerAudio>,
 }
 
-impl Microphone {
+impl AudioInput {
     /// Opens the default microphone and starts recording. Audio that isn't taken is kept up to
     /// `max_seconds`; anything after that is dropped. Problems after a successful start go to
     /// `on_error`. `level` receives the input level (RMS as `f32` bits).
-    pub fn open(
+    pub fn microphone(
         max_seconds: u64,
         level: Arc<AtomicU32>,
         on_error: ErrorHandler,
-    ) -> Result<Microphone, String> {
+    ) -> Result<AudioInput, String> {
         let device = cpal::default_host().default_input_device().ok_or(
             "No microphone found. Connect one or pick an input in System Settings → Sound.",
         )?;
+        AudioInput::open(&device, Source::Microphone, max_seconds, level, on_error)
+    }
+
+    /// Starts recording everything the Mac plays, whatever it plays through (macOS 14.2 and
+    /// later). Otherwise like [`AudioInput::microphone`].
+    pub fn computer_audio(max_seconds: u64, on_error: ErrorHandler) -> Result<AudioInput, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let tap = crate::macos::system_audio::ComputerAudio::create()?;
+            let id = cpal::DeviceId::new(cpal::HostId::CoreAudio, &tap.uid);
+            let host = cpal::default_host();
+            // The new device should be listed right away; give it a moment in case it isn't.
+            let device = (0..20)
+                .find_map(|attempt| {
+                    if attempt > 0 {
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                    host.device_by_id(&id)
+                })
+                .ok_or("Couldn't open the recording of your Mac's audio.")?;
+            let level = Arc::new(AtomicU32::new(0));
+            let mut input =
+                AudioInput::open(&device, Source::ComputerAudio, max_seconds, level, on_error)?;
+            input.computer_audio = Some(tap);
+            Ok(input)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (max_seconds, on_error);
+            Err("Recording the computer's audio is only possible on macOS.".to_string())
+        }
+    }
+
+    fn open(
+        device: &cpal::Device,
+        source: Source,
+        max_seconds: u64,
+        level: Arc<AtomicU32>,
+        on_error: ErrorHandler,
+    ) -> Result<AudioInput, String> {
+        let name = source.name();
         let supported = device
             .default_input_config()
-            .map_err(|err| format!("Couldn't read the microphone's format: {err}"))?;
+            .map_err(|err| format!("Couldn't read the format of {name}: {err}"))?;
         let config = supported.config();
         let samples = Arc::new(Mutex::new(Vec::with_capacity(
             config.sample_rate as usize * 30,
         )));
         let first_audio = Arc::new(OnceLock::new());
         let input = Input {
+            source,
             channels: usize::from(config.channels.max(1)),
             max_samples: config.sample_rate as usize * max_seconds as usize,
             samples: samples.clone(),
@@ -151,27 +237,29 @@ impl Microphone {
         };
 
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => build_stream::<f32>(&device, config, input, on_error),
-            SampleFormat::F64 => build_stream::<f64>(&device, config, input, on_error),
-            SampleFormat::I16 => build_stream::<i16>(&device, config, input, on_error),
-            SampleFormat::I32 => build_stream::<i32>(&device, config, input, on_error),
-            SampleFormat::U16 => build_stream::<u16>(&device, config, input, on_error),
-            other => Err(format!("Unsupported microphone sample format: {other}")),
+            SampleFormat::F32 => build_stream::<f32>(device, config, input, on_error),
+            SampleFormat::F64 => build_stream::<f64>(device, config, input, on_error),
+            SampleFormat::I16 => build_stream::<i16>(device, config, input, on_error),
+            SampleFormat::I32 => build_stream::<i32>(device, config, input, on_error),
+            SampleFormat::U16 => build_stream::<u16>(device, config, input, on_error),
+            other => Err(format!("Unsupported sample format for {name}: {other}")),
         }?;
         stream
             .play()
-            .map_err(|err| format!("Couldn't start the microphone: {err}"))?;
+            .map_err(|err| format!("Couldn't start {name}: {err}"))?;
         log::info!(
-            "Microphone started ({} Hz, {} ch, {})",
+            "Recording {name} ({} Hz, {} ch, {})",
             config.sample_rate,
             config.channels,
             supported.sample_format()
         );
-        Ok(Microphone {
+        Ok(AudioInput {
             stream,
             sample_rate: config.sample_rate,
             samples,
             first_audio,
+            #[cfg(target_os = "macos")]
+            computer_audio: None,
         })
     }
 
@@ -189,12 +277,19 @@ impl Microphone {
         self.first_audio.get().copied()
     }
 
-    /// Stops the microphone and returns the audio not taken yet.
+    /// Stops recording and returns the audio not taken yet.
     pub fn close(self) -> Vec<f32> {
-        let Microphone {
-            stream, samples, ..
+        let AudioInput {
+            stream,
+            samples,
+            #[cfg(target_os = "macos")]
+            computer_audio,
+            ..
         } = self;
         drop(stream);
+        // Only now that nothing records from it.
+        #[cfg(target_os = "macos")]
+        drop(computer_audio);
         let mut samples = samples.lock().unwrap_or_else(|poison| poison.into_inner());
         std::mem::take(&mut *samples)
     }
@@ -202,6 +297,7 @@ impl Microphone {
 
 /// Shared between the capture thread and the device callback.
 struct Input {
+    source: Source,
     channels: usize,
     max_samples: usize,
     samples: Arc<Mutex<Vec<f32>>>,
@@ -221,6 +317,7 @@ where
     f32: FromSample<T>,
 {
     let Input {
+        source,
         channels,
         max_samples,
         samples,
@@ -252,23 +349,19 @@ where
             },
             move |err: cpal::Error| match err.kind() {
                 // Glitches and automatic re-routing don't stop the recording.
-                cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied => {
-                    log::warn!("Microphone notice: {err}");
+                cpal::ErrorKind::Xrun
+                | cpal::ErrorKind::DeviceChanged
+                | cpal::ErrorKind::RealtimeDenied => {
+                    log::warn!("Notice while recording {}: {err}", source.name());
                 }
-                cpal::ErrorKind::PermissionDenied => on_error(
-                    "Microphone access is off. Allow Voca in System Settings → Privacy & Security → Microphone."
-                        .to_string(),
-                ),
-                _ => on_error(format!("The microphone stopped working: {err}")),
+                cpal::ErrorKind::PermissionDenied => on_error(source.access_denied()),
+                _ => on_error(source.stopped(&err)),
             },
             None,
         )
         .map_err(|err| match err.kind() {
-            cpal::ErrorKind::PermissionDenied => {
-                "Microphone access is off. Allow Voca in System Settings → Privacy & Security → Microphone."
-                    .to_string()
-            }
-            _ => format!("Couldn't open the microphone: {err}"),
+            cpal::ErrorKind::PermissionDenied => source.access_denied(),
+            _ => format!("Couldn't open {}: {err}", source.name()),
         })
 }
 

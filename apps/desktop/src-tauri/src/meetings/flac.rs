@@ -95,15 +95,39 @@ fn encode_files(inputs: &[PathBuf], output: &Path) -> io::Result<Encoded> {
     file.write_all(&header(&info)?)?;
     file.flush()?;
 
-    let peak = f32::from(peak) / f32::from(i16::MAX);
     Ok(Encoded {
         seconds: total as f64 / f64::from(wav::UPLOAD_RATE),
-        peak_dbfs: if peak <= 0.0 {
-            -96.0
-        } else {
-            (20.0 * peak.log10()).max(-96.0)
-        },
+        peak_dbfs: dbfs(peak),
     })
+}
+
+/// The loudest sample of a 16-bit PCM file, in dBFS (silence and an empty file: -96).
+pub fn peak_dbfs(path: &Path) -> Result<f32, String> {
+    let read = || -> io::Result<u16> {
+        let mut reader = BufReader::new(File::open(path)?);
+        let mut block = vec![0_u8; 64 * 1024];
+        let mut peak = 0_u16;
+        loop {
+            let count = reader.read(&mut block)?;
+            if count == 0 {
+                return Ok(peak);
+            }
+            for sample in block[..count & !1].as_chunks::<2>().0 {
+                peak = peak.max(i16::from_le_bytes(*sample).unsigned_abs());
+            }
+        }
+    };
+    let peak = read().map_err(|err| format!("Couldn't read the recording: {err}"))?;
+    Ok(dbfs(peak))
+}
+
+fn dbfs(peak: u16) -> f32 {
+    let peak = f32::from(peak) / f32::from(i16::MAX);
+    if peak <= 0.0 {
+        -96.0
+    } else {
+        (20.0 * peak.log10()).max(-96.0)
+    }
 }
 
 /// "fLaC" and the STREAMINFO block: the start of the file, before the first frame.
@@ -200,6 +224,18 @@ mod tests {
             stream_info(&fs::read(&output).unwrap()),
             (16_000, 2, 40_000)
         );
+    }
+
+    #[test]
+    fn measures_the_loudest_sample_of_a_file() {
+        let dir = temp_dir("peak");
+        let path = dir.join("system.pcm");
+        write_pcm(&path, [0, -16_384, 1_000].into_iter());
+        assert!((peak_dbfs(&path).unwrap() - -6.02).abs() < 0.01);
+        write_pcm(&path, std::iter::repeat_n(0, 100));
+        assert_eq!(peak_dbfs(&path).unwrap(), -96.0);
+        fs::write(&path, b"").unwrap();
+        assert_eq!(peak_dbfs(&path).unwrap(), -96.0);
     }
 
     #[test]

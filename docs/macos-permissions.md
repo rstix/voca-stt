@@ -6,9 +6,15 @@
 | ---------- | --- | ---------- |
 | **Microphone** | Record while the shortcut is held | Recording fails with "Microphone access is off" (macOS may also just deliver silence; the pill then says "No sound from the mic…" and points to the permission and input volume) |
 | **Accessibility** | Press ⌘V in other apps | Text is copied to the clipboard instead, and the indicator says so |
+| **System Audio Recording** (meeting notes only) | Record the Mac's own audio: the other people in a call | macOS gives Voca silence instead. The meeting is transcribed from the microphone alone, with a note pointing to System Settings → Privacy & Security → Screen & System Audio Recording |
 
-Voca does **not** need Input Monitoring or Screen Recording. The global shortcut uses the standard
-macOS hotkey API, which doesn't require a permission.
+Voca does **not** need Input Monitoring or Screen Recording (System Audio Recording is the "only
+audio" part of that settings page). The global shortcut uses the standard macOS hotkey API, which
+doesn't require a permission.
+
+macOS asks for System Audio Recording the first time a meeting starts. There is no public API to
+check it beforehand, so it doesn't appear in Settings → Permissions; a meeting whose Mac audio was
+silent gets the note instead.
 
 Settings → Permissions shows both permissions, with buttons that open the system prompt or the
 right page in System Settings. Accessibility changes don't notify apps, so the window checks
@@ -19,6 +25,8 @@ again every 2 seconds while something is missing.
 - `apps/desktop/src-tauri/Info.plist` (merged by Tauri into the app bundle)
   - `NSMicrophoneUsageDescription`: the text shown in the microphone prompt. Without it, macOS
     terminates the app on first microphone access.
+  - `NSAudioCaptureUsageDescription`: the text shown when meeting notes first record the Mac's
+    audio (a Core Audio process tap, macOS 14.2 and later).
   - `LSUIElement = true`: menu-bar app, no Dock icon. The app also sets the "accessory"
     activation policy at runtime, which covers `pnpm tauri dev`.
 - `apps/desktop/src-tauri/Entitlements.plist`

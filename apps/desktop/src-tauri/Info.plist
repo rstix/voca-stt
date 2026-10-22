@@ -6,6 +6,9 @@
   <!-- Shown in the macOS microphone permission prompt. Without it, macOS kills the app on first mic access. -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Voca listens only while you hold the dictation shortcut or record meeting notes, then turns your speech into text.</string>
+  <!-- Shown when meeting notes first record the Mac's audio (the other people in a call). -->
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Voca records your Mac's audio during meeting notes, so the other people in a call are in the transcript.</string>
   <!-- Menu-bar app: no Dock icon and no app switcher entry. -->
   <key>LSUIElement</key>
   <true/>
