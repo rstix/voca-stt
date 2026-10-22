@@ -66,7 +66,9 @@ impl ComputerAudio {
         let status = unsafe { AudioHardwareCreateProcessTap(Some(&description), &mut tap) };
         if status != 0 {
             return Err(format!(
-                "Couldn't record your Mac's audio (Core Audio error {status})."
+                "macOS didn't let Voca record your Mac's audio (error {status}). Check that Voca \
+                 is allowed in System Settings → Privacy & Security → Screen & System Audio \
+                 Recording, then start a new meeting."
             ));
         }
         let tap_uid = unsafe { description.UUID().UUIDString() };
@@ -80,7 +82,8 @@ impl ComputerAudio {
         if status != 0 {
             unsafe { AudioHardwareDestroyProcessTap(tap) };
             return Err(format!(
-                "Couldn't record your Mac's audio (Core Audio error {status})."
+                "Couldn't set up the recording of your Mac's audio (error {status}). Start a new \
+                 meeting; if it keeps happening, restart your Mac."
             ));
         }
         Ok(ComputerAudio { tap, device, uid })

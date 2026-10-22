@@ -41,11 +41,7 @@ impl AudioClip {
     /// Loudest sample in dBFS (0 = full scale). Silence reports -96.
     pub fn peak_dbfs(&self) -> f32 {
         let peak = self.samples.iter().fold(0.0_f32, |max, s| max.max(s.abs()));
-        if peak <= 0.0 {
-            -96.0
-        } else {
-            (20.0 * peak.log10()).max(-96.0)
-        }
+        crate::wav::dbfs(peak)
     }
 }
 
@@ -149,13 +145,13 @@ impl Source {
     fn stopped(self, err: &cpal::Error) -> String {
         match self {
             Source::Microphone => format!("The microphone stopped working: {err}"),
-            Source::ComputerAudio => format!("Recording your Mac's audio stopped: {err}"),
+            Source::ComputerAudio => format!("The error was: {err}."),
         }
     }
 }
 
-/// An open audio input and what it has delivered so far (mono, -1.0..=1.0). CoreAudio streams
-/// can't be moved between threads, so it must stay on the thread that opened it.
+/// An open audio input and what it has delivered so far (mono, -1.0..=1.0). It can be handed to
+/// another thread (cpal's streams are `Send`), so a slow start can happen in the background.
 pub struct AudioInput {
     stream: cpal::Stream,
     pub sample_rate: u32,
@@ -197,10 +193,18 @@ impl AudioInput {
                     }
                     host.device_by_id(&id)
                 })
-                .ok_or("Couldn't open the recording of your Mac's audio.")?;
+                .ok_or(
+                    "Couldn't open the recording of your Mac's audio. Start a new meeting; if it \
+                     keeps happening, restart your Mac.",
+                )?;
             let level = Arc::new(AtomicU32::new(0));
             let mut input =
-                AudioInput::open(&device, Source::ComputerAudio, max_seconds, level, on_error)?;
+                AudioInput::open(&device, Source::ComputerAudio, max_seconds, level, on_error)
+                    .map_err(|err| {
+                        format!(
+                            "{err}. Start a new meeting; if it keeps happening, restart your Mac."
+                        )
+                    })?;
             input.computer_audio = Some(tap);
             Ok(input)
         }

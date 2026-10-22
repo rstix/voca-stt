@@ -97,37 +97,39 @@ fn encode_files(inputs: &[PathBuf], output: &Path) -> io::Result<Encoded> {
 
     Ok(Encoded {
         seconds: total as f64 / f64::from(wav::UPLOAD_RATE),
-        peak_dbfs: dbfs(peak),
+        peak_dbfs: wav::dbfs(f32::from(peak) / f32::from(i16::MAX)),
     })
 }
 
-/// The loudest sample of a 16-bit PCM file, in dBFS (silence and an empty file: -96).
-pub fn peak_dbfs(path: &Path) -> Result<f32, String> {
-    let read = || -> io::Result<u16> {
+/// Louder than this counts as sound for [`has_sound`]: quiet speech is well above it.
+const SOUND_DBFS: f32 = -45.0;
+
+/// Whether a 16-bit PCM file has at least `seconds` of sound in it (samples louder than
+/// [`SOUND_DBFS`], at 16 kHz). Stops reading as soon as it has found that much.
+pub fn has_sound(path: &Path, seconds: f64) -> Result<bool, String> {
+    let threshold = (10_f32.powf(SOUND_DBFS / 20.0) * f32::from(i16::MAX)) as u16;
+    let needed = (seconds * f64::from(wav::UPLOAD_RATE)) as u64;
+    let read = || -> io::Result<bool> {
         let mut reader = BufReader::new(File::open(path)?);
         let mut block = vec![0_u8; 64 * 1024];
-        let mut peak = 0_u16;
+        let mut loud = 0_u64;
         loop {
-            let count = reader.read(&mut block)?;
-            if count == 0 {
-                return Ok(peak);
+            let count = fill(&mut reader, &mut block)?;
+            // Whole samples only: an odd byte can only be the very end of the file.
+            for sample in block[..count].as_chunks::<2>().0 {
+                if i16::from_le_bytes(*sample).unsigned_abs() >= threshold {
+                    loud += 1;
+                    if loud >= needed {
+                        return Ok(true);
+                    }
+                }
             }
-            for sample in block[..count & !1].as_chunks::<2>().0 {
-                peak = peak.max(i16::from_le_bytes(*sample).unsigned_abs());
+            if count < block.len() {
+                return Ok(false);
             }
         }
     };
-    let peak = read().map_err(|err| format!("Couldn't read the recording: {err}"))?;
-    Ok(dbfs(peak))
-}
-
-fn dbfs(peak: u16) -> f32 {
-    let peak = f32::from(peak) / f32::from(i16::MAX);
-    if peak <= 0.0 {
-        -96.0
-    } else {
-        (20.0 * peak.log10()).max(-96.0)
-    }
+    read().map_err(|err| format!("Couldn't read the recording of your Mac's audio: {err}"))
 }
 
 /// "fLaC" and the STREAMINFO block: the start of the file, before the first frame.
@@ -141,6 +143,14 @@ fn header(info: &StreamInfo) -> io::Result<Vec<u8>> {
 
 /// Fills `bytes` from `reader`, with silence once the reader runs out.
 fn read_or_silence(reader: &mut impl Read, bytes: &mut [u8]) -> io::Result<()> {
+    let filled = fill(reader, bytes)?;
+    bytes[filled..].fill(0);
+    Ok(())
+}
+
+/// Reads until `bytes` is full or the reader runs out (a single `read` may return less, even an
+/// odd number of bytes in the middle of a sample). Returns how many bytes were read.
+fn fill(reader: &mut impl Read, bytes: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
     while filled < bytes.len() {
         match reader.read(&mut bytes[filled..]) {
@@ -150,8 +160,7 @@ fn read_or_silence(reader: &mut impl Read, bytes: &mut [u8]) -> io::Result<()> {
             Err(err) => return Err(err),
         }
     }
-    bytes[filled..].fill(0);
-    Ok(())
+    Ok(filled)
 }
 
 fn invalid(err: impl std::fmt::Display) -> io::Error {
@@ -227,15 +236,49 @@ mod tests {
     }
 
     #[test]
-    fn measures_the_loudest_sample_of_a_file() {
-        let dir = temp_dir("peak");
+    fn finds_sustained_sound_in_a_file() {
+        let dir = temp_dir("sound");
         let path = dir.join("system.pcm");
-        write_pcm(&path, [0, -16_384, 1_000].into_iter());
-        assert!((peak_dbfs(&path).unwrap() - -6.02).abs() < 0.01);
-        write_pcm(&path, std::iter::repeat_n(0, 100));
-        assert_eq!(peak_dbfs(&path).unwrap(), -96.0);
+        // Four seconds of someone talking (a tone at -12 dBFS).
+        write_pcm(&path, tone(16_000 * 4, 8_000.0));
+        assert!(has_sound(&path, 3.0).unwrap());
+        // A notification chime: half a second of sound in ten seconds of silence.
+        write_pcm(
+            &path,
+            std::iter::repeat_n(0, 16_000 * 5)
+                .chain(tone(8_000, 8_000.0))
+                .chain(std::iter::repeat_n(0, 16_000 * 5)),
+        );
+        assert!(!has_sound(&path, 3.0).unwrap());
+        // Silence, and an empty file.
+        write_pcm(&path, std::iter::repeat_n(0, 16_000 * 4));
+        assert!(!has_sound(&path, 3.0).unwrap());
         fs::write(&path, b"").unwrap();
-        assert_eq!(peak_dbfs(&path).unwrap(), -96.0);
+        assert!(!has_sound(&path, 3.0).unwrap());
+        assert!(has_sound(&dir.join("missing.pcm"), 3.0).is_err());
+    }
+
+    #[test]
+    fn reads_whole_samples_even_from_short_reads() {
+        // A reader that hands out one byte at a time, so samples arrive split in two.
+        struct Trickle<'a>(&'a [u8]);
+        impl Read for Trickle<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let Some((&first, rest)) = self.0.split_first() else {
+                    return Ok(0);
+                };
+                buf[0] = first;
+                self.0 = rest;
+                Ok(1)
+            }
+        }
+        let bytes: Vec<u8> = [1_i16, -2, 3]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let mut block = [0_u8; 6];
+        assert_eq!(fill(&mut Trickle(&bytes), &mut block).unwrap(), 6);
+        assert_eq!(block.as_slice(), bytes.as_slice());
     }
 
     #[test]

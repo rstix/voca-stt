@@ -186,7 +186,7 @@ function MeetingRow({
           <span className="row-error">{status.message}</span>
         )}
         {meeting.note && (
-          <span className="row-description">{meeting.note}</span>
+          <span className="row-description meeting-note">{meeting.note}</span>
         )}
       </div>
       <div className="row-control">
@@ -273,7 +273,7 @@ function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
             {detail.meeting.language.toUpperCase()}
           </p>
           {detail.meeting.note && (
-            <p className="banner">{detail.meeting.note}</p>
+            <p className="banner meeting-note">{detail.meeting.note}</p>
           )}
 
           {detail.speakers.length > 0 && (
