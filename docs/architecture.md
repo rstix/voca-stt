@@ -86,13 +86,39 @@ A transparent, non-focusable window that ignores the mouse. It is shown with
 Space, centred at the bottom of the screen the pointer is on. React renders the state into it:
 level meter, elapsed time and language while recording, then a spinner, then the result.
 
+## Meeting notes (`meetings/`)
+
+Started and stopped from the menu bar or Settings → Meetings, separately from dictation (both
+can run at once).
+
+- `recorder.rs` opens the microphone with the same code as dictation (`audio::Microphone`), but
+  every quarter second it resamples what came in to 16 kHz (`wav::Resampler`, which works on
+  pieces) and appends it to `mic.pcm` in the meeting's folder. Memory use stays flat however long
+  the meeting, and a crash loses at most a quarter second.
+- Stopping sends the meeting to be transcribed in the background: `flac.rs` packs the recording
+  into FLAC a block at a time (`flacenc`, pure Rust; about half the size, lossless), and
+  `transcribe::transcribe_meeting` uploads it to `/v1/meetings`. The transcript is saved as
+  `transcript.json` and the recording is deleted.
+- A meeting's status (`model.rs`): recording → transcribing → done, or failed (the recording is
+  kept, **Transcribe** sends it again). A meeting found "recording" at startup becomes
+  interrupted, one found "transcribing" becomes failed; both can be transcribed.
+- One meeting records at a time. Recordings under 2 seconds are thrown away, and recording stops
+  at 4 hours (the server's limit). The menu bar shows the elapsed time.
+- Speakers: with one channel (the microphone), everyone is "Speaker N", numbered in the order
+  they first spoke. With two (a later version adds the Mac's audio), channel 0 is "You". Names
+  given to speakers are stored per meeting.
+- Every change to a meeting's files happens under one lock (`Meetings::changes`), which is never
+  held while waiting for the main thread.
+
 ## Persistence
 
 All files live in `~/Library/Application Support/com.vocastt.desktop/`:
 
 - `settings.json`: shortcut, language, auto-paste, restore clipboard, keep history.
 - `history.json`: the last 20 dictations (text, language, time). Turning "Keep recent
-  dictations" off deletes them. Audio is never stored.
+  dictations" off deletes them. Dictation audio is never stored.
+- `meetings/<id>/`: one folder per meeting (owner-only): `meta.json`, `transcript.json`, and
+  the recording (`mic.pcm`) until the meeting is transcribed.
 
 Logs are in `~/Library/Logs/com.vocastt.desktop/`. They contain phases and errors, never
 dictated text.
@@ -128,3 +154,4 @@ dictated text.
 | 25 | Holding Fn (🌐) as an alternative shortcut, through AppKit event monitors | The hotkey API can't register Fn on its own, so `macos/fn_key.rs` watches modifier changes (a global monitor for other apps, a local one for Voca's windows; both need the Accessibility permission Voca already asks for). `shortcut::FnTracker` turns them into press/release, and Fn plus another key or modifier counts as a key combination (Fn+⌫, Fn+←): `Event::ShortcutCombined` drops a recording that is under a second old, so a stray key can't throw away a dictation. macOS's own action for the 🌐 key has to be set to "Do Nothing", which the settings say. |
 | 26 | Meeting notes are transcribed after the meeting, from two channels, with Deepgram telling speakers apart | The owner wanted a transcript with speakers, not live text. Recording the microphone and the computer's audio as separate channels makes "you" certain; Deepgram's `diarize` numbers the others. The server endpoint (`/v1/meetings`) takes FLAC or WAV up to 4 hours, has its own daily allowance, and checks the length a FLAC file states against its frames (each frame header says how many samples it holds), so a header can't under-report a recording to get past the daily allowance or the 4-hour cap. Usage is then settled with the length Deepgram measured. |
 | 27 | A second global shortcut switches between two chosen languages, and the menu bar shows the current one | The owner dictates in English and Czech and wanted to switch without the menu. It's registered with the same plugin as the dictation shortcut; the handler only reads an atomic and switches on another thread (settings changes must not run on the main thread). Showing `EN`/`CS` next to the icon makes the current language visible before dictating. |
+| 28 | Meeting audio is written to disk while recording, and deleted once transcribed | A meeting can last hours: kept in memory, it would use gigabytes and be lost in a crash. The owner agreed to meeting audio on disk. It stays in the app's data folder (readable only by the user) until the transcript is saved, so a failed upload can be sent again, and is then deleted. Uploads are FLAC: about 1 MB a minute for one channel, half of the raw size, and Deepgram takes it as is. |

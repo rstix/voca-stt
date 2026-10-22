@@ -59,7 +59,7 @@ click **Setup guide** at the bottom of Settings.
 | Check | Expected |
 | ----- | -------- |
 | Launch Voca | A waveform icon appears in the menu bar. No Dock icon. A window opens with "Welcome to Voca" and three steps. |
-| Step 1 → Microphone → "Allow…" | The macOS prompt mentions Voca listening only while you hold the shortcut. After allowing, the row shows "Allowed". |
+| Step 1 → Microphone → "Allow…" | The macOS prompt mentions Voca listening only while you hold the shortcut or record meeting notes. After allowing, the row shows "Allowed". |
 | Step 1 → Accessibility → "Allow…" | macOS offers to open System Settings, and Voca is listed under Accessibility. Turn it on. Within ~2 s the row shows "Allowed" without restarting, and step 1 gets a ✓. |
 | Step 2: paste the token, **Save** | The field clears, the connection is checked by itself: "Connected as roman · 0 of 60 minutes used today", and step 2 gets a ✓. |
 | Step 3: click in the box, hold ⌃⌥Space, say a sentence, release | The text is pasted into the box. "It works…" appears below it, and step 3 gets a ✓. **Done** becomes clickable. |
@@ -143,7 +143,29 @@ With `VOCA_PROVIDER=deepgram` and your key:
 | Put a wrong `DEEPGRAM_API_KEY` in `.env`, restart the server, dictate | Pill: "The server's Deepgram API key was rejected. Check DEEPGRAM_API_KEY on the server." |
 | Set `VOCA_DAILY_LIMIT_MINUTES=0.1` (6 s), restart, dictate for ~4 s, then ~4 s again | The first works. The second: "Longer than the 2 seconds of dictation you have left today. Resets at midnight UTC." (the number depends on how long the first one was). Remove the setting afterwards and restart. |
 
-## 7. What to send back
+## 7. Meeting notes
+
+For now only the microphone is recorded: in a call, play the others through the Mac's speakers
+(not headphones) so they are on the recording too. The Mac's own audio comes in a later version.
+
+| Step | Expected |
+| ---- | -------- |
+| Menu bar → **Start Meeting Notes (English)** | The icon turns to the recording icon, and `● 0:01` starts counting next to it. The orange microphone dot appears. The menu now says **Stop Meeting Notes**. |
+| Talk for a minute with someone (or play a video with two people talking through the speakers), then menu bar → **Stop Meeting Notes** | The clock disappears. The menu shows "Meeting Notes… (transcribing)" for a while, then "Meeting Notes…". |
+| Menu bar → **Meeting Notes…** | The window opens on the Meetings tab. The meeting is listed with its date, length and `EN`. |
+| Click it (or **Open**) | "Speaker 1", "Speaker 2" … with times and what each said, in paragraphs. Note how well the speakers are told apart. |
+| Type a name for Speaker 1, press Enter | The transcript shows the name. Clear the field and press Enter: back to "Speaker 1". |
+| **Copy transcript**, paste into Notes | Lines like `[0:05] Anna: …`, a blank line between speakers. |
+| Dictate with the shortcut while a meeting is recording | Dictation works as usual, and the meeting keeps recording. |
+| Settings → Meetings → **Start recording**, wait a second, **Stop** | Nothing is listed (recordings under 2 seconds are thrown away). |
+| Start a meeting, then quit Voca from the menu bar. Relaunch, open Meetings | The meeting shows "Interrupted: Voca quit while recording", with **Transcribe**. Clicking it transcribes what was recorded. |
+| Stop the server, record a short meeting | It shows "Not transcribed" and "Can't reach the Voca server…". Start the server, click **Transcribe**: it works. |
+| **Delete** on a meeting (click twice) | It disappears. Its folder in `~/Library/Application Support/com.vocastt.desktop/meetings/` is gone. |
+| After a meeting is transcribed, look in its folder | `meta.json` and `transcript.json` only: the recording (`mic.pcm`) is deleted. |
+| Microphone permission off, **Start Meeting Notes** | The window opens on Meetings with "Microphone access is off…". |
+| Czech meeting: switch the language to Čeština first | The menu item says "(Čeština)", and the transcript is in Czech. |
+
+## 8. What to send back
 
 For anything unexpected, please note:
 

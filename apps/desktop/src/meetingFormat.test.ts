@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+
+import type { Meeting, MeetingStatus } from "./types";
+
+import { clock, meetingLength, statusLabel } from "./meetingFormat";
+
+describe("clock", () => {
+  it("shows hours only when needed", () => {
+    expect(clock(0)).toBe("0:00");
+    expect(clock(42.9)).toBe("0:42");
+    expect(clock(754)).toBe("12:34");
+    expect(clock(3723)).toBe("1:02:03");
+  });
+});
+
+describe("meetingLength", () => {
+  it("rounds to minutes", () => {
+    expect(meetingLength(20)).toBe("Under a minute");
+    expect(meetingLength(45 * 60 + 10)).toBe("45 min");
+    expect(meetingLength(60 * 60)).toBe("1 h");
+    expect(meetingLength(65 * 60)).toBe("1 h 5 min");
+  });
+});
+
+describe("statusLabel", () => {
+  const meeting = (status: MeetingStatus): Meeting => ({
+    id: 1,
+    startedAtMs: 1,
+    language: "en",
+    durationSeconds: 60,
+    status,
+    speakerNames: {},
+  });
+
+  it("says nothing once the transcript is ready", () => {
+    expect(statusLabel(meeting({ state: "done" }))).toBe("");
+    expect(statusLabel(meeting({ state: "failed", message: "Offline" }))).toBe(
+      "Not transcribed",
+    );
+  });
+});

@@ -5,8 +5,12 @@
 //! audio is still in memory). Nothing else is retried: after a timeout or a dropped answer the
 //! server may already have transcribed (and billed) the recording. Every failure comes back as a
 //! message for the person dictating.
+//!
+//! Meeting recordings (see `meetings`) go the same way, as FLAC from a file on disk.
 
 use std::{
+    fs::{self, File},
+    path::Path,
     sync::OnceLock,
     thread,
     time::{Duration, Instant},
@@ -22,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::AudioClip,
+    meetings::Segment,
     settings::{self, Language},
     wav,
 };
@@ -29,7 +34,7 @@ use crate::{
 /// Recordings quieter than this are treated as silence and never uploaded. Even a quiet room is
 /// louder than this, so it means the microphone delivered nothing: usually a missing permission
 /// (macOS then delivers silence instead of an error) or a muted input.
-const SILENCE_DBFS: f32 = -60.0;
+pub const SILENCE_DBFS: f32 = -60.0;
 // Messages show in the dictation pill, which fits about 85 characters.
 const SILENCE_MESSAGE: &str =
     "No sound from the mic. Check Voca's microphone permission and the input volume.";
@@ -97,6 +102,50 @@ pub fn transcribe(clip: &AudioClip, language: Language, server: &Server) -> Resu
     result.map(|transcription| transcription.text)
 }
 
+/// Sends a meeting recording (FLAC, see `meetings::flac`) to the server, which answers with who
+/// said what. Like dictation, only a failed connection is retried.
+pub fn transcribe_meeting(
+    audio: &Path,
+    language: Language,
+    server: &Server,
+) -> Result<Vec<Segment>, String> {
+    let token = token(server)?;
+    settings::validate_server_url(&server.url)?;
+    let size = fs::metadata(audio)
+        .map_err(|err| format!("Couldn't read the recording: {err}"))?
+        .len();
+    // Check the server and the token first. A recording sent from a file can't tell "the server
+    // isn't running" from "the connection dropped", and a wrong token would only show up after
+    // sending the whole meeting.
+    check_connection(server)?;
+    let url = format!("{}/v1/meetings?language={}", server.url, language.code());
+
+    let started = Instant::now();
+    let result = with_one_retry(|| {
+        let file = File::open(audio)
+            .map_err(|err| Failure::fatal(format!("Couldn't read the recording: {err}")))?;
+        let response = client()?
+            .post(&url)
+            .bearer_auth(token)
+            .header(CONTENT_TYPE, "audio/flac")
+            .timeout(meeting_timeout(size))
+            .body(file)
+            .send()
+            .map_err(|err| network_failure(&err, &server.url))?;
+        read_json::<MeetingTranscription>(response)
+    });
+    match &result {
+        Ok(transcription) => log::info!(
+            "Transcribed a {:.1}-minute meeting ({} MB) in {} s",
+            transcription.duration_seconds / 60.0,
+            size / 1_000_000,
+            started.elapsed().as_secs()
+        ),
+        Err(message) => log::warn!("Meeting transcription failed: {message}"),
+    }
+    result.map(|transcription| transcription.segments)
+}
+
 /// Tells the server that a recording is on its way, so it can open its connection to Deepgram
 /// while the user is still speaking. This also opens (and keeps) this app's connection to the
 /// server. Best effort: failures are only logged, and the transcription reports real problems.
@@ -152,6 +201,12 @@ fn upload_timeout(bytes: usize) -> Duration {
     Duration::from_secs(90 + (bytes / 64_000) as u64)
 }
 
+/// Time allowed for a meeting upload and its answer: the server allows the speech service 15
+/// minutes, plus time to send the recording at a slow ~0.5 Mbit/s.
+fn meeting_timeout(bytes: u64) -> Duration {
+    Duration::from_secs(16 * 60 + bytes / 64_000)
+}
+
 /// One HTTP client for the app's lifetime, so connections (and TLS sessions) are reused.
 fn client() -> Result<&'static Client, Failure> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
@@ -173,6 +228,13 @@ fn client() -> Result<&'static Client, Failure> {
 #[derive(Deserialize)]
 struct Transcription {
     text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MeetingTranscription {
+    segments: Vec<Segment>,
+    duration_seconds: f64,
 }
 
 /// The server's error body: `{"error": {"code", "message", "retryable"}}`.
@@ -371,6 +433,87 @@ mod tests {
         assert_eq!(&body[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(body[24..28].try_into().unwrap()), 16_000);
         assert_eq!(body.len(), 44 + 16_000 * 2);
+    }
+
+    #[test]
+    fn uploads_meetings_as_flac_and_reads_the_segments() {
+        let (url, received) = stub_server(vec![
+            (
+                200,
+                r#"{"user":"roman","minutesUsedToday":1.0,"dailyLimitMinutes":60.0}"#,
+            ),
+            (
+                200,
+                r#"{"segments":[{"start":0.5,"end":2.0,"channel":0,"speaker":1,"text":"Ahoj."}],
+                    "language":"cs","durationSeconds":61.0}"#,
+            ),
+        ]);
+        let dir = std::env::temp_dir().join(format!("voca-meeting-upload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("upload.flac");
+        std::fs::write(&audio, b"fLaC and the rest").unwrap();
+
+        let segments = transcribe_meeting(&audio, Language::Cs, &server(url)).unwrap();
+        assert_eq!(
+            segments,
+            vec![Segment {
+                start: 0.5,
+                end: 2.0,
+                channel: 0,
+                speaker: 1,
+                text: "Ahoj.".into()
+            }]
+        );
+        let (head, _) = received.recv().unwrap();
+        assert!(head.starts_with("GET /v1/me HTTP/1.1"));
+        let (head, body) = received.recv().unwrap();
+        assert!(head.starts_with("POST /v1/meetings?language=cs HTTP/1.1"));
+        let head = head.to_lowercase();
+        assert!(head.contains("authorization: bearer voca_test"));
+        assert!(head.contains("content-type: audio/flac"));
+        assert_eq!(body, b"fLaC and the rest");
+    }
+
+    #[test]
+    fn explains_when_the_server_is_not_running_for_a_meeting() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}");
+        let dir = std::env::temp_dir().join(format!("voca-meeting-offline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("upload.flac");
+        std::fs::write(&audio, vec![0_u8; 100_000]).unwrap();
+        let error = transcribe_meeting(&audio, Language::En, &server(url.clone())).unwrap_err();
+        assert_eq!(
+            error,
+            format!("Can't reach the Voca server at {url}. Is it running?")
+        );
+    }
+
+    #[test]
+    fn meetings_are_not_sent_with_a_rejected_token() {
+        let (url, received) = stub_server(vec![(
+            401,
+            r#"{"error":{"code":"unauthorized","message":"The server didn't accept this access token. Check it in Voca Settings.","retryable":false}}"#,
+        )]);
+        let dir = std::env::temp_dir().join(format!("voca-meeting-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("upload.flac");
+        std::fs::write(&audio, b"fLaC").unwrap();
+        let error = transcribe_meeting(&audio, Language::En, &server(url)).unwrap_err();
+        assert!(error.contains("didn't accept this access token"), "{error}");
+        let (head, _) = received.recv().unwrap();
+        assert!(head.starts_with("GET /v1/me"));
+    }
+
+    #[test]
+    fn meetings_get_time_for_a_long_transcription() {
+        assert_eq!(meeting_timeout(0), Duration::from_secs(16 * 60));
+        // An hour of 16 kHz stereo FLAC is about 130 MB.
+        assert!(meeting_timeout(130_000_000) >= Duration::from_secs(45 * 60));
     }
 
     #[test]

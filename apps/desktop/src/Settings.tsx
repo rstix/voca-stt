@@ -1,8 +1,9 @@
-// The settings window: permissions, shortcut, language, paste behaviour and recent dictations.
+// The settings window: permissions, shortcut, language, paste behaviour and recent dictations,
+// and the Meetings page.
 
 import { useEffect, useState } from "react";
 
-import { api, errorMessage, useVocaEvent } from "./api";
+import { api, errorMessage, useVocaEvent, type Page } from "./api";
 import {
   AppMark,
   LanguageSelect,
@@ -11,6 +12,7 @@ import {
   Section,
   Toggle,
 } from "./components";
+import { Meetings } from "./Meetings";
 import { Setup } from "./Setup";
 import { permissionsDone } from "./setupProgress";
 import { ShortcutField } from "./ShortcutField";
@@ -38,6 +40,7 @@ const STATUS_LABEL: Record<Status["phase"], string> = {
 export function Settings() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState<Page>("settings");
 
   useEffect(() => {
     api
@@ -53,6 +56,7 @@ export function Settings() {
   useVocaEvent("voca://settings", (settings) => patch({ settings }));
   useVocaEvent("voca://history", (history) => patch({ history }));
   useVocaEvent("voca://permissions", (permissions) => patch({ permissions }));
+  useVocaEvent("voca://navigate", setPage);
 
   // Permission changes made in System Settings don't notify apps, so poll while any is missing.
   const waitingForPermissions =
@@ -78,8 +82,7 @@ export function Settings() {
     );
   }
 
-  const { settings, permissions, history, status } = snapshot;
-  const isMac = snapshot.platform === "macos";
+  const { settings, status } = snapshot;
 
   // The saved settings arrive through the "voca://settings" event, in the order Rust applied
   // them, so the command's own reply isn't used (replies can arrive out of order).
@@ -129,6 +132,76 @@ export function Settings() {
         </span>
       </header>
 
+      <nav className="tabs" aria-label="Pages">
+        {(["settings", "meetings"] as const).map((name) => (
+          <button
+            key={name}
+            type="button"
+            className={page === name ? "tab is-current" : "tab"}
+            aria-current={page === name ? "page" : undefined}
+            onClick={() => setPage(name)}
+          >
+            {name === "settings" ? "Settings" : "Meetings"}
+          </button>
+        ))}
+      </nav>
+
+      {page === "meetings" ? (
+        <Meetings
+          language={settings.language}
+          onLanguageChange={(language) => void save({ language })}
+        />
+      ) : (
+        <SettingsPage
+          snapshot={snapshot}
+          error={error}
+          save={save}
+          run={run}
+          patch={patch}
+        />
+      )}
+
+      <footer className="footer">
+        <span>Voca {snapshot.version}</span>
+        <span className="footer-links">
+          <button
+            type="button"
+            className="link"
+            onClick={() => void save({ setupComplete: false })}
+          >
+            Setup guide
+          </button>
+          <button
+            type="button"
+            className="link"
+            onClick={() => run(api.openLogsFolder())}
+          >
+            Open logs
+          </button>
+        </span>
+      </footer>
+    </main>
+  );
+}
+
+/** The settings themselves (the Settings tab). */
+function SettingsPage({
+  snapshot,
+  error,
+  save,
+  run,
+  patch,
+}: {
+  snapshot: Snapshot;
+  error: string | null;
+  save: (changes: Partial<SettingsData>) => Promise<boolean>;
+  run: (action: Promise<unknown>) => void;
+  patch: (changes: Partial<Snapshot>) => void;
+}) {
+  const { settings, permissions, history } = snapshot;
+  const isMac = snapshot.platform === "macos";
+  return (
+    <>
       {!isMac && (
         <p className="banner">
           Pasting and permissions are macOS-only. On {snapshot.platform} you can
@@ -144,7 +217,7 @@ export function Settings() {
         <PermissionRows
           permissions={permissions}
           run={run}
-          microphone="To hear you while the shortcut is held."
+          microphone="To hear you while the shortcut is held, or a meeting is recorded."
           accessibility="To paste into other apps. Without it, text is copied instead."
         />
       </Section>
@@ -252,27 +325,7 @@ export function Settings() {
           />
         )}
       </Section>
-
-      <footer className="footer">
-        <span>Voca {snapshot.version}</span>
-        <span className="footer-links">
-          <button
-            type="button"
-            className="link"
-            onClick={() => void save({ setupComplete: false })}
-          >
-            Setup guide
-          </button>
-          <button
-            type="button"
-            className="link"
-            onClick={() => run(api.openLogsFolder())}
-          >
-            Open logs
-          </button>
-        </span>
-      </footer>
-    </main>
+    </>
   );
 }
 

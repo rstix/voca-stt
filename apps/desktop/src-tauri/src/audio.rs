@@ -1,8 +1,9 @@
 //! Microphone capture.
 //!
 //! A [`Recorder`] opens the default input device and collects mono samples in memory until it
-//! is stopped. Audio is never written to disk. The stream lives on its own thread because
-//! CoreAudio streams can't be moved between threads.
+//! is stopped. Dictation audio is never written to disk. The stream lives on its own thread
+//! because CoreAudio streams can't be moved between threads. Meeting notes use [`Microphone`]
+//! directly, taking the audio every moment to write it to disk (see `meetings`).
 
 use std::{
     sync::{
@@ -90,64 +91,113 @@ fn capture(
     on_error: ErrorHandler,
     requested_at: Instant,
 ) -> Result<AudioClip, String> {
-    let device = cpal::default_host()
-        .default_input_device()
-        .ok_or("No microphone found. Connect one or pick an input in System Settings → Sound.")?;
-    let supported = device
-        .default_input_config()
-        .map_err(|err| format!("Couldn't read the microphone's format: {err}"))?;
-    let config = supported.config();
-    let samples = Arc::new(Mutex::new(Vec::with_capacity(
-        config.sample_rate as usize * 30,
-    )));
-    let first_audio = Arc::new(OnceLock::new());
-    let input = Input {
-        channels: usize::from(config.channels.max(1)),
-        // Recording stops at MAX_RECORDING anyway; this just bounds memory if it doesn't.
-        max_samples: config.sample_rate as usize * (MAX_RECORDING.as_secs() as usize + 10),
-        samples: samples.clone(),
-        level,
-        first_audio: first_audio.clone(),
-    };
-
-    let stream = match supported.sample_format() {
-        SampleFormat::F32 => build_stream::<f32>(&device, config, input, on_error),
-        SampleFormat::F64 => build_stream::<f64>(&device, config, input, on_error),
-        SampleFormat::I16 => build_stream::<i16>(&device, config, input, on_error),
-        SampleFormat::I32 => build_stream::<i32>(&device, config, input, on_error),
-        SampleFormat::U16 => build_stream::<u16>(&device, config, input, on_error),
-        other => Err(format!("Unsupported microphone sample format: {other}")),
-    }?;
-    stream
-        .play()
-        .map_err(|err| format!("Couldn't start the microphone: {err}"))?;
-    log::info!(
-        "Microphone started ({} Hz, {} ch, {})",
-        config.sample_rate,
-        config.channels,
-        supported.sample_format()
-    );
+    // Recording stops at MAX_RECORDING anyway; this just bounds memory if it doesn't.
+    let microphone = Microphone::open(MAX_RECORDING.as_secs() + 10, level, on_error)?;
 
     // Wait until `stop()` is called (or the Recorder is dropped).
     let _ = stopped.recv();
-    drop(stream);
 
     // How long the device took to deliver sound: anything said before then is lost. Bluetooth
     // headsets are usually the slow ones.
-    match first_audio.get() {
+    match microphone.first_audio() {
         Some(at) => log::info!(
             "Microphone delivered audio {} ms after the shortcut",
             at.duration_since(requested_at).as_millis()
         ),
         None => log::warn!("Microphone delivered no audio before the recording stopped"),
     }
-
-    let mut samples = samples.lock().unwrap_or_else(|poison| poison.into_inner());
-    let samples = std::mem::take(&mut *samples);
+    let sample_rate = microphone.sample_rate;
     Ok(AudioClip {
-        samples,
-        sample_rate: config.sample_rate,
+        samples: microphone.close(),
+        sample_rate,
     })
+}
+
+/// An open microphone and the audio it has delivered so far (mono, -1.0..=1.0). CoreAudio
+/// streams can't be moved between threads, so it must stay on the thread that opened it.
+pub struct Microphone {
+    stream: cpal::Stream,
+    pub sample_rate: u32,
+    samples: Arc<Mutex<Vec<f32>>>,
+    first_audio: Arc<OnceLock<Instant>>,
+}
+
+impl Microphone {
+    /// Opens the default microphone and starts recording. Audio that isn't taken is kept up to
+    /// `max_seconds`; anything after that is dropped. Problems after a successful start go to
+    /// `on_error`. `level` receives the input level (RMS as `f32` bits).
+    pub fn open(
+        max_seconds: u64,
+        level: Arc<AtomicU32>,
+        on_error: ErrorHandler,
+    ) -> Result<Microphone, String> {
+        let device = cpal::default_host().default_input_device().ok_or(
+            "No microphone found. Connect one or pick an input in System Settings → Sound.",
+        )?;
+        let supported = device
+            .default_input_config()
+            .map_err(|err| format!("Couldn't read the microphone's format: {err}"))?;
+        let config = supported.config();
+        let samples = Arc::new(Mutex::new(Vec::with_capacity(
+            config.sample_rate as usize * 30,
+        )));
+        let first_audio = Arc::new(OnceLock::new());
+        let input = Input {
+            channels: usize::from(config.channels.max(1)),
+            max_samples: config.sample_rate as usize * max_seconds as usize,
+            samples: samples.clone(),
+            level,
+            first_audio: first_audio.clone(),
+        };
+
+        let stream = match supported.sample_format() {
+            SampleFormat::F32 => build_stream::<f32>(&device, config, input, on_error),
+            SampleFormat::F64 => build_stream::<f64>(&device, config, input, on_error),
+            SampleFormat::I16 => build_stream::<i16>(&device, config, input, on_error),
+            SampleFormat::I32 => build_stream::<i32>(&device, config, input, on_error),
+            SampleFormat::U16 => build_stream::<u16>(&device, config, input, on_error),
+            other => Err(format!("Unsupported microphone sample format: {other}")),
+        }?;
+        stream
+            .play()
+            .map_err(|err| format!("Couldn't start the microphone: {err}"))?;
+        log::info!(
+            "Microphone started ({} Hz, {} ch, {})",
+            config.sample_rate,
+            config.channels,
+            supported.sample_format()
+        );
+        Ok(Microphone {
+            stream,
+            sample_rate: config.sample_rate,
+            samples,
+            first_audio,
+        })
+    }
+
+    /// Takes the audio delivered since the last call.
+    pub fn take(&self) -> Vec<f32> {
+        let mut samples = self
+            .samples
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        std::mem::take(&mut *samples)
+    }
+
+    /// When the device first delivered audio.
+    pub fn first_audio(&self) -> Option<Instant> {
+        self.first_audio.get().copied()
+    }
+
+    /// Stops the microphone and returns the audio not taken yet.
+    pub fn close(self) -> Vec<f32> {
+        let Microphone {
+            stream, samples, ..
+        } = self;
+        drop(stream);
+        let mut samples = samples.lock().unwrap_or_else(|poison| poison.into_inner());
+        std::mem::take(&mut *samples)
+    }
 }
 
 /// Shared between the capture thread and the device callback.

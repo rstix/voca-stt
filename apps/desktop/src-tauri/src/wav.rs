@@ -15,50 +15,136 @@ const MAX_PHASES: usize = 1024;
 /// removes frequencies the new rate can't represent; without that they would fold back into the
 /// speech band as noise.
 pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || samples.is_empty() || from == 0 || to == 0 {
-        return samples.to_vec();
-    }
-    // Output sample n sits at input position n * from / to. With the ratio reduced to
-    // `down / up`, the fractional part of that position takes only `up` different values
-    // ("phases"), so each phase's filter weights are computed once, not per sample.
-    let divisor = gcd(from, to);
-    let (up, down) = ((to / divisor) as u64, (from / divisor) as u64);
-    let filter = Filter::new(f64::from(from), f64::from(to));
-    let phases: Vec<Vec<f32>> = if up as usize <= MAX_PHASES {
-        (0..up)
-            .map(|phase| filter.weights(phase as f64 / up as f64))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let output_len = (samples.len() as f64 * f64::from(to) / f64::from(from)).round() as u64;
-    let reach = filter.reach as i64;
+    let mut resampler = Resampler::new(from, to);
+    let mut output = Vec::new();
+    resampler.push(samples, &mut output);
+    resampler.finish(&mut output);
+    output
+}
 
-    (0..output_len)
-        .map(|n| {
-            let base = (n * down / up) as i64;
-            let phase = (n * down % up) as usize;
-            let computed;
-            let weights = match phases.get(phase) {
-                Some(weights) => weights,
-                None => {
-                    computed = filter.weights(phase as f64 / up as f64);
-                    &computed
-                }
-            };
-            let mut sum = 0.0_f32;
-            let mut total = 0.0_f32;
-            for (i, &weight) in weights.iter().enumerate() {
-                let k = base + i as i64 - (reach - 1);
-                if let Some(&sample) = usize::try_from(k).ok().and_then(|k| samples.get(k)) {
-                    sum += sample * weight;
-                    total += weight;
-                }
+/// [`resample`] for audio that arrives in pieces, like a meeting recorded straight to disk.
+/// Feeding it a recording piece by piece gives exactly the same samples as resampling it whole.
+pub struct Resampler {
+    from: u32,
+    to: u32,
+    /// Same rate: the audio passes through unchanged.
+    passthrough: bool,
+    /// Output sample n sits at input position n * down / up (the rate ratio, reduced). The
+    /// fractional part of that position takes only `up` different values ("phases"), so each
+    /// phase's filter weights are computed once, not per sample.
+    up: u64,
+    down: u64,
+    filter: Filter,
+    phases: Vec<Vec<f32>>,
+    /// Input that later output samples still need. `pending[0]` is input sample `offset`.
+    pending: Vec<f32>,
+    offset: u64,
+    /// Input samples received so far.
+    received: u64,
+    /// The next output sample to compute.
+    next: u64,
+}
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Resampler {
+        let passthrough = from == to || from == 0 || to == 0;
+        let divisor = gcd(from, to).max(1);
+        let (up, down) = (u64::from(to / divisor), u64::from(from / divisor));
+        let filter = Filter::new(f64::from(from), f64::from(to));
+        let phases = if !passthrough && up as usize <= MAX_PHASES {
+            (0..up)
+                .map(|phase| filter.weights(phase as f64 / up as f64))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Resampler {
+            from,
+            to,
+            passthrough,
+            up: up.max(1),
+            down,
+            filter,
+            phases,
+            pending: Vec::new(),
+            offset: 0,
+            received: 0,
+            next: 0,
+        }
+    }
+
+    /// Adds input and appends every output sample that can be computed so far.
+    pub fn push(&mut self, samples: &[f32], output: &mut Vec<f32>) {
+        if self.passthrough {
+            output.extend_from_slice(samples);
+            return;
+        }
+        self.pending.extend_from_slice(samples);
+        self.received += samples.len() as u64;
+        // An output sample is ready once all the input around it has arrived.
+        let reach = self.filter.reach as u64;
+        while self.position(self.next) + reach < self.received {
+            output.push(self.compute(self.next));
+            self.next += 1;
+        }
+        self.drop_used_input();
+    }
+
+    /// Appends the last output samples, at the end of the input.
+    pub fn finish(&mut self, output: &mut Vec<f32>) {
+        if self.passthrough {
+            return;
+        }
+        let total = (self.received as f64 * f64::from(self.to) / f64::from(self.from)).round();
+        while self.next < total as u64 {
+            output.push(self.compute(self.next));
+            self.next += 1;
+        }
+        self.pending.clear();
+        self.offset = self.received;
+    }
+
+    /// Where output sample `n` sits in the input (rounded down).
+    fn position(&self, n: u64) -> u64 {
+        n * self.down / self.up
+    }
+
+    fn compute(&self, n: u64) -> f32 {
+        let base = self.position(n) as i64;
+        let phase = (n * self.down % self.up) as usize;
+        let computed;
+        let weights = match self.phases.get(phase) {
+            Some(weights) => weights,
+            None => {
+                computed = self.filter.weights(phase as f64 / self.up as f64);
+                &computed
             }
-            // Dividing by the weights used keeps the level exact, including at the edges.
-            if total.abs() > 1e-6 { sum / total } else { 0.0 }
-        })
-        .collect()
+        };
+        let reach = self.filter.reach as i64;
+        let mut sum = 0.0_f32;
+        let mut total = 0.0_f32;
+        for (i, &weight) in weights.iter().enumerate() {
+            let k = base + i as i64 - (reach - 1);
+            // Before the start or past the end of the input: left out.
+            if k < 0 || k as u64 >= self.received {
+                continue;
+            }
+            let sample = self.pending[(k as u64 - self.offset) as usize];
+            sum += sample * weight;
+            total += weight;
+        }
+        // Dividing by the weights used keeps the level exact, including at the edges.
+        if total.abs() > 1e-6 { sum / total } else { 0.0 }
+    }
+
+    /// Forgets input that no later output sample needs, so memory stays small.
+    fn drop_used_input(&mut self) {
+        let reach = self.filter.reach as u64;
+        let first_needed = self.position(self.next).saturating_sub(reach - 1);
+        let used = (first_needed.saturating_sub(self.offset) as usize).min(self.pending.len());
+        self.pending.drain(..used);
+        self.offset += used as u64;
+    }
 }
 
 /// Windowed-sinc low-pass filter for resampling.
@@ -135,10 +221,14 @@ pub fn encode(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
     for &sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
-        out.extend_from_slice(&value.to_le_bytes());
+        out.extend_from_slice(&to_i16(sample).to_le_bytes());
     }
     out
+}
+
+/// A sample (-1.0..=1.0) as a 16-bit value.
+pub fn to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
 }
 
 #[cfg(test)]
@@ -197,6 +287,36 @@ mod tests {
         let output = resample(&sine(1_000.0, 47_999, 0.2), 47_999, 16_000);
         assert_eq!(output.len(), 3_200);
         assert!((middle_rms(&output) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.02);
+    }
+
+    #[test]
+    fn resampling_in_pieces_gives_the_same_samples() {
+        let input: Vec<f32> = sine(440.0, 48_000, 0.4)
+            .iter()
+            .zip(sine(3_100.0, 48_000, 0.4))
+            .map(|(a, b)| a * 0.6 + b * 0.3)
+            .collect();
+        for (from, piece) in [(48_000, 479), (44_100, 1_024), (47_999, 333), (16_000, 100)] {
+            let whole = resample(&input, from, 16_000);
+            let mut resampler = Resampler::new(from, 16_000);
+            let mut pieces = Vec::new();
+            for chunk in input.chunks(piece) {
+                resampler.push(chunk, &mut pieces);
+            }
+            resampler.finish(&mut pieces);
+            assert_eq!(pieces, whole, "{from} Hz");
+        }
+    }
+
+    #[test]
+    fn resampling_in_pieces_keeps_little_in_memory() {
+        let mut resampler = Resampler::new(48_000, 16_000);
+        let mut output = Vec::new();
+        for _ in 0..100 {
+            resampler.push(&[0.1; 4_800], &mut output);
+        }
+        assert!(resampler.pending.len() < 100, "{}", resampler.pending.len());
+        assert!(output.len() > 159_000);
     }
 
     #[test]

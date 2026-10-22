@@ -10,6 +10,7 @@ use crate::{
     app_state::{self, AppState, events},
     history::Entry,
     invite,
+    meetings::{self, Detail, MeetingId, MeetingList},
     permissions::{self, Permissions, PrivacyPane},
     settings::{Settings, SettingsPatch},
     shortcut,
@@ -118,6 +119,70 @@ pub async fn test_connection(app: AppHandle) -> Result<Account, String> {
     tauri::async_runtime::spawn_blocking(move || transcribe::check_connection(&server))
         .await
         .map_err(|err| format!("Connection check failed: {err}"))?
+}
+
+/// The meetings, newest first, and why the last one couldn't start (if it couldn't).
+#[tauri::command]
+pub async fn list_meetings(app: AppHandle) -> Result<MeetingList, String> {
+    blocking(move || Ok(meetings::list(&app))).await
+}
+
+/// Starts recording a meeting. Answers once the microphone is on.
+#[tauri::command]
+pub async fn start_meeting(app: AppHandle) -> Result<(), String> {
+    blocking(move || meetings::start(&app).map(|_| ())).await
+}
+
+/// Stops the meeting being recorded and sends it to be transcribed.
+#[tauri::command]
+pub async fn stop_meeting(app: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        meetings::stop(&app, None, None);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_meeting(app: AppHandle, id: MeetingId) -> Result<Detail, String> {
+    blocking(move || meetings::detail(&app, id)).await
+}
+
+/// Sends a meeting whose transcription failed (or was interrupted) again.
+#[tauri::command]
+pub async fn transcribe_meeting(app: AppHandle, id: MeetingId) -> Result<(), String> {
+    blocking(move || meetings::transcribe_again(&app, id)).await
+}
+
+#[tauri::command]
+pub async fn delete_meeting(app: AppHandle, id: MeetingId) -> Result<(), String> {
+    blocking(move || meetings::delete(&app, id)).await
+}
+
+/// Names a speaker in a meeting (empty: back to "Speaker N"). Returns the updated meeting.
+#[tauri::command]
+pub async fn rename_speaker(
+    app: AppHandle,
+    id: MeetingId,
+    speaker: String,
+    name: String,
+) -> Result<Detail, String> {
+    blocking(move || meetings::rename_speaker(&app, id, &speaker, &name)).await
+}
+
+/// Copies a meeting's transcript, with names and times, to the clipboard.
+#[tauri::command]
+pub async fn copy_meeting(app: AppHandle, id: MeetingId) -> Result<(), String> {
+    blocking(move || meetings::copy(&app, id)).await
+}
+
+/// Runs work that waits (on files, the microphone, the network) off the async runtime.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| format!("Something went wrong inside Voca ({err}). Try again."))?
 }
 
 /// Opens the folder with Voca's log files, for troubleshooting.

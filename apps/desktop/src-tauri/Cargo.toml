@@ -26,6 +26,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 bytes = "1"
 # Only to recognise HTTPS handshake failures; reqwest already uses it for TLS.
 native-tls = "0.2"
+flacenc = { version = "0.5.1", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

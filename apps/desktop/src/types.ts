@@ -68,3 +68,49 @@ export interface Snapshot {
   platform: string;
   version: string;
 }
+
+export type MeetingStatus =
+  | { state: "recording" }
+  | { state: "transcribing" }
+  | { state: "done" }
+  /** The recording is kept, so it can be transcribed again. */
+  | { state: "failed"; message: string }
+  /** Voca quit while recording; what was recorded until then is kept. */
+  | { state: "interrupted" };
+
+export interface Meeting {
+  id: number;
+  startedAtMs: number;
+  language: Language;
+  /** Known once recording stops. */
+  durationSeconds: number;
+  status: MeetingStatus;
+  /** Names given to speakers, by speaker key. */
+  speakerNames: Record<string, string>;
+}
+
+/** The Meetings page's list, newest first. */
+export interface MeetingList {
+  meetings: Meeting[];
+  /** Why the last meeting couldn't start. */
+  error: string | null;
+}
+
+export interface Speaker {
+  key: string;
+  name: string;
+}
+
+export interface Paragraph {
+  /** When it starts, e.g. "4:05". */
+  time: string;
+  /** The speaker's key. */
+  speaker: string;
+  text: string;
+}
+
+export interface MeetingDetail {
+  meeting: Meeting;
+  speakers: Speaker[];
+  paragraphs: Paragraph[];
+}
