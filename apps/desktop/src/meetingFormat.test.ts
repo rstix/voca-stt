@@ -30,6 +30,7 @@ describe("statusLabel", () => {
     durationSeconds: 60,
     status,
     speakerNames: {},
+    note: null,
   });
 
   it("says nothing once the transcript is ready", () => {

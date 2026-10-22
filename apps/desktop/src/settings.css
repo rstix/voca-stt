@@ -573,3 +573,8 @@ button.link.meeting-title {
   color: var(--subtle);
   font-size: 12px;
 }
+
+/* A meeting's notes can be several lines, one per note. */
+.meeting-note {
+  white-space: pre-line;
+}

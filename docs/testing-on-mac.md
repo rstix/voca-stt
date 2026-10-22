@@ -145,15 +145,25 @@ With `VOCA_PROVIDER=deepgram` and your key:
 
 ## 7. Meeting notes
 
-For now only the microphone is recorded: in a call, play the others through the Mac's speakers
-(not headphones) so they are on the recording too. The Mac's own audio comes in a later version.
+Voca records your microphone and your Mac's own audio (the others in a call). For a quick test
+without a call, play a video or podcast with people talking.
 
 | Step | Expected |
 | ---- | -------- |
-| Menu bar → **Start Meeting Notes (English)** | The icon turns to the recording icon, and `● 0:01` starts counting next to it. The orange microphone dot appears. The menu now says **Stop Meeting Notes**. |
-| Talk for a minute with someone (or play a video with two people talking through the speakers), then menu bar → **Stop Meeting Notes** | The clock disappears. The menu shows "Meeting Notes… (transcribing)" for a while, then "Meeting Notes…". |
+| Menu bar → **Start Meeting Notes (English)** (the first time) | Recording starts right away (the clock runs), and macOS asks whether Voca may record your Mac's audio ("…so the other people in a call are in the transcript"). Take a few seconds, then allow it. |
+| After allowing | The icon turns to the recording icon, and `● 0:01` starts counting next to it. The orange microphone dot appears (and a purple one for audio recording, if macOS shows it). The menu now says **Stop Meeting Notes**. |
+| With headphones on: play a video with people talking, and say a few sentences yourself. Menu bar → **Stop Meeting Notes** | The clock disappears. The menu shows "Meeting Notes… (transcribing)" for a while, then "Meeting Notes…". |
 | Menu bar → **Meeting Notes…** | The window opens on the Meetings tab. The meeting is listed with its date, length and `EN`. |
-| Click it (or **Open**) | "Speaker 1", "Speaker 2" … with times and what each said, in paragraphs. Note how well the speakers are told apart. |
+| Click it (or **Open**) | Your sentences as **You**; the video's people as "Speaker 1", "Speaker 2"…, with times, in paragraphs. Note how well the speakers are told apart. |
+| The same through the Mac's speakers (no headphones) | The video's words appear once, as Speaker N, not a second time as You (echoes are removed). Note any that still show up twice, and any of your own words that are missing. |
+| On headphones, answer the video with a short "Yes." or "Okay." right after someone says it | Your short reply is kept, as You. |
+| Speak with AirPods as the microphone (they take a moment to start) while a video plays | The times of your lines and the others' lines match what happened (lines in the right order). |
+| A real call (Zoom, Meet, Teams) on headphones | The others are Speaker N, you are You. |
+| A USB headset or AirPods as both microphone and output | Same as above: the others come from the Mac's audio, not the headset's microphone. |
+| Switch the output (say, plug in headphones) in the middle of a meeting | The recording goes on and the others are still heard after the switch. |
+| System Settings → Privacy & Security → Screen & System Audio Recording → turn Voca off under "System Audio Recording Only", record a short meeting with a video playing | The meeting is transcribed from the microphone alone, with the note "Your Mac's audio was silent… If this was a call, allow Voca…". |
+| In-person meeting: nothing playing on the Mac | Everyone is "Speaker N" (from the microphone), with the note "Your Mac's audio was silent…". |
+| In-person meeting with one notification sound in the middle | Still everyone as "Speaker N", nobody as "You". |
 | Type a name for Speaker 1, press Enter | The transcript shows the name. Clear the field and press Enter: back to "Speaker 1". |
 | **Copy transcript**, paste into Notes | Lines like `[0:05] Anna: …`, a blank line between speakers. |
 | Dictate with the shortcut while a meeting is recording | Dictation works as usual, and the meeting keeps recording. |
@@ -161,7 +171,7 @@ For now only the microphone is recorded: in a call, play the others through the 
 | Start a meeting, then quit Voca from the menu bar. Relaunch, open Meetings | The meeting shows "Interrupted: Voca quit while recording", with **Transcribe**. Clicking it transcribes what was recorded. |
 | Stop the server, record a short meeting | It shows "Not transcribed" and "Can't reach the Voca server…". Start the server, click **Transcribe**: it works. |
 | **Delete** on a meeting (click twice) | It disappears. Its folder in `~/Library/Application Support/com.vocastt.desktop/meetings/` is gone. |
-| After a meeting is transcribed, look in its folder | `meta.json` and `transcript.json` only: the recording (`mic.pcm`) is deleted. |
+| After a meeting is transcribed, look in its folder | `meta.json` and `transcript.json` only: the recordings (`mic.pcm`, `system.pcm`) are deleted. |
 | Microphone permission off, **Start Meeting Notes** | The window opens on Meetings with "Microphone access is off…". |
 | Czech meeting: switch the language to Čeština first | The menu item says "(Čeština)", and the transcript is in Czech. |
 

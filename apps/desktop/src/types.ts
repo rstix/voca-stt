@@ -87,6 +87,8 @@ export interface Meeting {
   status: MeetingStatus;
   /** Names given to speakers, by speaker key. */
   speakerNames: Record<string, string>;
+  /** Something to know about the recording, e.g. that the Mac's audio was missing. */
+  note: string | null;
 }
 
 /** The Meetings page's list, newest first. */

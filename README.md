@@ -30,11 +30,12 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
   It never takes keyboard focus away from the app you're typing in.
 - The last 20 dictations are kept on this Mac as a backup, so a failed paste never loses text.
   You can copy them again from Settings or the menu bar. Dictation audio is never stored.
-- **Meeting notes**: menu bar → **Start Meeting Notes** records until you stop it, then the
-  server transcribes the whole meeting with who said what ("Speaker 1", "Speaker 2"…). Read,
-  rename speakers and copy the transcript in Settings → Meetings. The recording is kept on this
-  Mac only until it is transcribed. For now only the microphone is recorded, so in a call the
-  others are only heard if they play through the speakers (the Mac's own audio comes next).
+- **Meeting notes**: menu bar → **Start Meeting Notes** records your microphone and your Mac's
+  own audio (the others in a call, also on headphones) until you stop it. Then the server
+  transcribes the whole meeting with who said what: "You", and "Speaker 1", "Speaker 2"… for the
+  others. Read, rename speakers and copy the transcript in Settings → Meetings. The recording is
+  kept on this Mac only until it is transcribed. The first meeting asks for permission to record
+  the Mac's audio (macOS 14.2 or later).
 - English, Czech and Spanish. Switch the language from the menu bar.
 
 ## Repository layout
@@ -44,6 +45,7 @@ apps/desktop/              Tauri app
   src/                     React UI: settings window and recording indicator (display only)
   src-tauri/src/           Rust: state machine, controller, microphone, upload, paste, menu bar
     meetings/              meeting notes: recording to disk, FLAC, statuses, transcripts
+    macos/system_audio.rs  recording the Mac's own audio (Core Audio process tap)
     macos/                 all macOS-specific code
 services/api/              Voca server (FastAPI): tokens, limits, Deepgram
 docs/                      architecture, development, server, permissions, manual test plan
@@ -93,5 +95,5 @@ gets an invite code to paste into Voca. See "Hosting it for friends" in
 4. **Reliability and sharing** (in progress). Done: a container image for the server, and
    invite codes. Next: choosing a host and deploying, then signing and notarizing the app.
 5. **Meeting notes** (in progress). Done: transcribing meetings with speakers on the server,
-   and recording them from the microphone in the app, with a Meetings page. Next: recording the
-   Mac's audio too (the other people on a call), then starting from calendar events.
+   recording them in the app (the microphone and the Mac's own audio), and a Meetings page.
+   Next: starting from calendar events.

@@ -2,7 +2,8 @@
 
 ## Prerequisites (macOS)
 
-- macOS 12 or newer, Apple Silicon or Intel.
+- macOS 14.2 or newer, Apple Silicon or Intel (the audio library, cpal, needs it; so does recording
+  the Mac's audio for meeting notes).
 - Xcode Command Line Tools: `xcode-select --install`
 - Rust (stable): <https://rustup.rs>
 - Node.js 22+ and pnpm 10: `brew install node pnpm` (or `corepack enable`)

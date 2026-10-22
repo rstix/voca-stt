@@ -1,7 +1,8 @@
 //! Meetings on disk, one folder each (named by the meeting id) in the app's data folder:
 //!
 //! - `meta.json`: the [`Meeting`] (status, language, speaker names);
-//! - `mic.pcm`: the recording, kept until it is transcribed (16 kHz, 16-bit mono PCM);
+//! - `mic.pcm` and `system.pcm`: the microphone and the Mac's own audio (macOS), kept until the
+//!   meeting is transcribed (16 kHz, 16-bit mono PCM);
 //! - `upload.flac`: the recording packed for the server, only while it is being sent;
 //! - `transcript.json`: the [`Transcript`], once there is one.
 //!
@@ -33,6 +34,11 @@ impl Store {
         self.folder(id).join("mic.pcm")
     }
 
+    /// The Mac's own audio (the other people in a call).
+    pub fn system_path(&self, id: MeetingId) -> PathBuf {
+        self.folder(id).join("system.pcm")
+    }
+
     /// The recording packed for upload.
     pub fn upload_path(&self, id: MeetingId) -> PathBuf {
         self.folder(id).join("upload.flac")
@@ -58,6 +64,7 @@ impl Store {
             duration_seconds: 0.0,
             status: Status::Recording,
             speaker_names: Default::default(),
+            note: None,
         };
         self.save(&meeting)?;
         Ok(meeting)
@@ -100,7 +107,11 @@ impl Store {
 
     /// Deletes the recording (the transcript and the meeting stay).
     pub fn delete_audio(&self, id: MeetingId) {
-        for path in [self.mic_path(id), self.upload_path(id)] {
+        for path in [
+            self.mic_path(id),
+            self.system_path(id),
+            self.upload_path(id),
+        ] {
             remove_file(&path);
         }
     }

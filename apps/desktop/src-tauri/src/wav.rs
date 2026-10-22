@@ -226,6 +226,15 @@ pub fn encode(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     out
 }
 
+/// A level (0.0..=1.0 of full scale) in dBFS: 0 is full scale, and silence reports -96.
+pub fn dbfs(level: f32) -> f32 {
+    if level <= 0.0 {
+        -96.0
+    } else {
+        (20.0 * level.log10()).max(-96.0)
+    }
+}
+
 /// A sample (-1.0..=1.0) as a 16-bit value.
 pub fn to_i16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
