@@ -25,6 +25,12 @@ impl Language {
         }
     }
 
+    /// The other language of `pair`, for the language shortcut. From a language outside the
+    /// pair, it switches to the pair's first one.
+    pub fn switched(self, pair: [Language; 2]) -> Language {
+        if self == pair[0] { pair[1] } else { pair[0] }
+    }
+
     /// The language's own name, for menus.
     pub fn name(self) -> &'static str {
         match self {
@@ -52,6 +58,10 @@ pub struct Settings {
     /// The first-run setup guide was finished or skipped. Until then the window shows the guide
     /// instead of the settings, and opens at every launch.
     pub setup_complete: bool,
+    /// The two languages the language shortcut switches between.
+    pub language_pair: [Language; 2],
+    /// A shortcut that switches between `language_pair`, e.g. `Control+Alt+KeyL`. Empty: none.
+    pub language_shortcut: String,
 }
 
 /// The server started with `uv run voca-api` on this Mac.
@@ -67,7 +77,21 @@ impl Default for Settings {
             keep_history: true,
             server_url: DEFAULT_SERVER_URL.to_string(),
             setup_complete: false,
+            language_pair: [Language::En, Language::Cs],
+            language_shortcut: String::new(),
         }
+    }
+}
+
+impl Settings {
+    /// Checks rules that involve more than one setting.
+    pub fn check(&self) -> Result<(), String> {
+        if !self.language_shortcut.is_empty() && self.language_shortcut == self.shortcut {
+            return Err(
+                "The language shortcut must be different from the dictation shortcut.".to_string(),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -105,6 +129,8 @@ pub struct SettingsPatch {
     pub keep_history: Option<bool>,
     pub server_url: Option<String>,
     pub setup_complete: Option<bool>,
+    pub language_pair: Option<[Language; 2]>,
+    pub language_shortcut: Option<String>,
 }
 
 impl SettingsPatch {
@@ -116,6 +142,14 @@ impl SettingsPatch {
         }
         if let Some(url) = &self.server_url {
             validate_server_url(&normalize_server_url(url))?;
+        }
+        if let Some([first, second]) = self.language_pair
+            && first == second
+        {
+            return Err("Pick two different languages to switch between.".to_string());
+        }
+        if let Some(accelerator) = self.language_shortcut.as_deref().filter(|a| !a.is_empty()) {
+            shortcut::parse(accelerator)?;
         }
         Ok(())
     }
@@ -132,6 +166,10 @@ impl SettingsPatch {
                 .map(|url| normalize_server_url(&url))
                 .unwrap_or_else(|| settings.server_url.clone()),
             setup_complete: self.setup_complete.unwrap_or(settings.setup_complete),
+            language_pair: self.language_pair.unwrap_or(settings.language_pair),
+            language_shortcut: self
+                .language_shortcut
+                .unwrap_or_else(|| settings.language_shortcut.clone()),
         }
     }
 }
@@ -154,6 +192,42 @@ mod tests {
         // Other changes leave it alone.
         let language: SettingsPatch = serde_json::from_str(r#"{ "language": "en" }"#).unwrap();
         assert!(language.apply_to(&finished).setup_complete);
+    }
+
+    #[test]
+    fn the_language_shortcut_switches_within_the_pair() {
+        let pair = [Language::En, Language::Cs];
+        assert_eq!(Language::En.switched(pair), Language::Cs);
+        assert_eq!(Language::Cs.switched(pair), Language::En);
+        // From a language outside the pair, back to its first one.
+        assert_eq!(Language::Es.switched(pair), Language::En);
+    }
+
+    #[test]
+    fn language_shortcut_settings_are_checked() {
+        let same_twice: SettingsPatch =
+            serde_json::from_str(r#"{ "languagePair": ["cs", "cs"] }"#).unwrap();
+        assert!(same_twice.validate().is_err());
+        let typing: SettingsPatch =
+            serde_json::from_str(r#"{ "languageShortcut": "KeyL" }"#).unwrap();
+        assert!(typing.validate().is_err());
+        let off: SettingsPatch = serde_json::from_str(r#"{ "languageShortcut": "" }"#).unwrap();
+        assert!(off.validate().is_ok());
+
+        let clash = Settings {
+            language_shortcut: shortcut::DEFAULT.into(),
+            ..Settings::default()
+        };
+        assert!(clash.check().is_err());
+        let fine = Settings {
+            language_shortcut: "Control+Alt+KeyL".into(),
+            ..Settings::default()
+        };
+        assert!(fine.check().is_ok());
+        assert_eq!(
+            Settings::default().language_pair,
+            [Language::En, Language::Cs]
+        );
     }
 
     #[test]

@@ -445,3 +445,13 @@ button.primary:disabled {
   opacity: 0.4;
   cursor: default;
 }
+
+.row-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.row-stacked .row-control {
+  flex-wrap: wrap;
+}

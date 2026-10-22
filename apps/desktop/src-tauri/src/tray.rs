@@ -54,7 +54,10 @@ fn rebuild(app: &AppHandle) {
         return;
     };
     let status = app.state::<AppState>().status.lock().unwrap().clone();
+    let settings = app.state::<AppState>().settings.lock().unwrap().clone();
     let recording = matches!(status, StateView::Recording { .. });
+    // With a language shortcut, the menu bar shows which language dictation will use.
+    let _ = tray.set_title(menu_bar_title(&settings).as_deref());
     let _ = tray.set_icon(Some(if recording { RECORDING_ICON } else { IDLE_ICON }));
     let _ = tray.set_icon_as_template(!recording);
     let _ = tray.set_tooltip(Some(if recording { "Voca: recording" } else { "Voca" }));
@@ -196,6 +199,11 @@ fn status_line(status: &StateView, settings: &Settings) -> String {
     }
 }
 
+/// Text next to the icon: the language code (e.g. "CS") once a language shortcut is set.
+fn menu_bar_title(settings: &Settings) -> Option<String> {
+    (!settings.language_shortcut.is_empty()).then(|| settings.language.code().to_uppercase())
+}
+
 /// First line of a dictation, shortened for the menu.
 fn menu_label(text: &str) -> String {
     const MAX_CHARS: usize = 48;
@@ -263,6 +271,17 @@ mod tests {
         let long = "a".repeat(100);
         assert_eq!(menu_label(&long).chars().count(), 49);
         assert!(menu_label(&long).ends_with('…'));
+    }
+
+    #[test]
+    fn the_menu_bar_shows_the_language_once_it_can_be_switched() {
+        assert_eq!(menu_bar_title(&Settings::default()), None);
+        let switchable = Settings {
+            language: Language::Cs,
+            language_shortcut: "Control+Alt+KeyL".into(),
+            ..Settings::default()
+        };
+        assert_eq!(menu_bar_title(&switchable).as_deref(), Some("CS"));
     }
 
     #[test]

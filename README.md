@@ -24,6 +24,8 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 - Hold **⌃⌥Space** (configurable, or hold **Fn** on its own) to record from the default microphone. When you release, the
   recording is sent to your Voca server and transcribed. The text goes onto the clipboard, Voca
   presses ⌘V for you in the focused app, and then puts your previous clipboard back.
+- Dictating in two languages? Set a language shortcut (Settings → Language shortcut) to switch
+  between them; the menu bar then shows the current one (`EN`, `CS`).
 - A small indicator near the bottom of the screen shows recording, transcribing and the result.
   It never takes keyboard focus away from the app you're typing in.
 - The last 20 dictations are kept on this Mac as a backup, so a failed paste never loses text.

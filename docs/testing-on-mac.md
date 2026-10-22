@@ -86,6 +86,9 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Tap ⌃⌥Space quickly (< 0.3 s) | Nothing is pasted; the pill disappears. |
 | Hold the shortcut while switching apps with the mouse, then release | The text goes to whichever app is focused when you release. |
 | Menu bar → Language → Čeština, dictate again | The pill shows `CS`. |
+| Settings → Language shortcut: keep English and Čeština, click **Set shortcut**, press e.g. ⌃⌥L | The menu bar shows `EN` next to the Voca icon. |
+| Press ⌃⌥L, then dictate | The menu bar shows `CS`, the pill shows `CS`, and the text comes out in Czech. Press ⌃⌥L again: back to `EN`. |
+| Settings → Language shortcut → **Remove** | The code disappears from the menu bar; ⌃⌥L does nothing. |
 | Menu bar → Copy Recent Dictation | Recent dictations are listed. Clicking one copies it. |
 | Dictate in full-screen apps and on another Space (desktop) | The pill appears on that screen and doesn't steal focus. |
 | Multiple displays | The pill appears on the display with the mouse pointer. |

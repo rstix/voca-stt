@@ -17,7 +17,9 @@ import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
 import { formatAccelerator, shortcutDescription } from "./shortcut";
 import {
+  LANGUAGES,
   type HistoryEntry,
+  type Language,
   type Settings as SettingsData,
   type Snapshot,
   type Status,
@@ -164,6 +166,41 @@ export function Settings() {
             onChange={(language) => void save({ language })}
           />
         </Row>
+        <Row
+          label="Language shortcut"
+          stacked
+          description={
+            settings.languageShortcut
+              ? `Switches between ${languageName(settings.languagePair[0])} and ${languageName(settings.languagePair[1])}. The menu bar shows the current one.`
+              : "Optional: a shortcut that switches between two languages."
+          }
+        >
+          <LanguageSelect
+            value={settings.languagePair[0]}
+            onChange={(first) =>
+              void save({ languagePair: [first, settings.languagePair[1]] })
+            }
+          />
+          <LanguageSelect
+            value={settings.languagePair[1]}
+            onChange={(second) =>
+              void save({ languagePair: [settings.languagePair[0], second] })
+            }
+          />
+          <ShortcutField
+            value={settings.languageShortcut}
+            onChange={(languageShortcut) => save({ languageShortcut })}
+          />
+          {settings.languageShortcut && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => void save({ languageShortcut: "" })}
+            >
+              Remove
+            </button>
+          )}
+        </Row>
       </Section>
 
       <Section title="Transcription">
@@ -303,4 +340,8 @@ function formatTime(ms: number): string {
         hour: "2-digit",
         minute: "2-digit",
       });
+}
+
+function languageName(code: Language): string {
+  return LANGUAGES.find((language) => language.code === code)?.name ?? code;
 }

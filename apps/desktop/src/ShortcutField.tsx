@@ -16,9 +16,16 @@ interface Props {
   onChange: (accelerator: string) => Promise<unknown>;
   /** Offer holding Fn (macOS only). */
   allowFn?: boolean;
+  /** Shown when no shortcut is set (an empty value). */
+  placeholder?: string;
 }
 
-export function ShortcutField({ value, onChange, allowFn = false }: Props) {
+export function ShortcutField({
+  value,
+  onChange,
+  allowFn = false,
+  placeholder = "Set shortcut",
+}: Props) {
   const [recording, setRecording] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const field = useRef<HTMLDivElement>(null);
@@ -96,7 +103,11 @@ export function ShortcutField({ value, onChange, allowFn = false }: Props) {
         className={`shortcut-button${recording ? " is-recording" : ""}`}
         onClick={recording ? stop : start}
       >
-        {recording ? "Press shortcut…" : formatAccelerator(value)}
+        {recording
+          ? "Press shortcut…"
+          : value
+            ? formatAccelerator(value)
+            : placeholder}
       </button>
       {allowFn && value !== FN && !recording && (
         // The page never sees Fn pressed on its own, so it's chosen with a button.
