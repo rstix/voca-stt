@@ -85,7 +85,8 @@ and answers with segments in time order:
 `{"segments": [{"start": 0.5, "end": 2.0, "channel": 0, "speaker": 0, "text": "…"}], …}`.
 Channel 0 is the person recording; on channel 1, `speaker` numbers the others from 0. Meetings
 can be up to 4 hours and `VOCA_MAX_MEETING_MB`, and count against their own daily allowance,
-`VOCA_DAILY_MEETING_MINUTES`, measured by Deepgram.
+`VOCA_DAILY_MEETING_MINUTES`. The length is counted from the FLAC frames (not just the file's
+header) before transcribing, and settled with the length Deepgram measured afterwards.
 
 `POST /v1/warmup` (answers 204) is sent by the app when someone presses the shortcut. The server
 then opens its connection to Deepgram while they're still speaking, and keeps it open for a
