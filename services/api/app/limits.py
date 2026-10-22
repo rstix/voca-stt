@@ -73,6 +73,10 @@ class UsageLimiter:
             self._seconds_used[key] += seconds
             return Reservation(self, key, seconds)
 
+    def _add(self, key: tuple[str, date], seconds: float) -> None:
+        with self._lock:
+            self._seconds_used[key] += seconds
+
     def _release(self, key: tuple[str, date], seconds: float) -> None:
         with self._lock:
             self._seconds_used[key] = max(0.0, self._seconds_used[key] - seconds)
@@ -108,3 +112,9 @@ class Reservation:
     def release(self) -> None:
         """Gives the reserved time back (the transcription failed)."""
         self._limiter._release(self._key, self._seconds)
+
+    def settle(self, measured_seconds: float) -> None:
+        """Counts the length the speech service measured, if it's longer than what was reserved
+        (a recording's header can under-report it)."""
+        if measured_seconds > self._seconds:
+            self._limiter._add(self._key, measured_seconds - self._seconds)

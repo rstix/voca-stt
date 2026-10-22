@@ -68,6 +68,8 @@ def test_me_reports_the_user_and_todays_usage(client: TestClient):
         "user": "anna",
         "minutesUsedToday": 0.0,
         "dailyLimitMinutes": 60.0,
+        "meetingMinutesUsedToday": 0.0,
+        "dailyMeetingLimitMinutes": 240.0,
     }
 
 

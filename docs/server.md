@@ -78,6 +78,16 @@ twice. For the same reason those still count against the daily limit.
 | `daily_limit` (429) | Used `VOCA_DAILY_LIMIT_MINUTES` today, or the recording is longer than what's left (resets at midnight UTC) |
 | `provider_error` (422/502/503/504) | Deepgram refused, failed or was unreachable; the message says which |
 
+`POST /v1/meetings?language=…` is for meeting notes. The app sends the whole meeting after it
+ends, as FLAC (or WAV) with two channels: the person's microphone, and their computer's audio
+(everyone else). The server asks Deepgram to transcribe each channel and tell speakers apart,
+and answers with segments in time order:
+`{"segments": [{"start": 0.5, "end": 2.0, "channel": 0, "speaker": 0, "text": "…"}], …}`.
+Channel 0 is the person recording; on channel 1, `speaker` numbers the others from 0. Meetings
+can be up to 4 hours and `VOCA_MAX_MEETING_MB`, and count against their own daily allowance,
+`VOCA_DAILY_MEETING_MINUTES`. The length is counted from the FLAC frames (not just the file's
+header) before transcribing, and settled with the length Deepgram measured afterwards.
+
 `POST /v1/warmup` (answers 204) is sent by the app when someone presses the shortcut. The server
 then opens its connection to Deepgram while they're still speaking, and keeps it open for a
 minute, so the transcription doesn't wait for a new connection. It sends at most one request
@@ -99,7 +109,9 @@ All settings come from environment variables, or from `.env` in `services/api`:
 | `VOCA_TOKENS` | (none) | `name:sha256` entries, comma-separated; create with `voca-api token <name>` |
 | `VOCA_DAILY_LIMIT_MINUTES` | `60` | Minutes of audio per person per day |
 | `VOCA_REQUESTS_PER_MINUTE` | `30` | Dictations per person per minute |
-| `VOCA_MAX_UPLOAD_MB` | `15` | Largest accepted upload |
+| `VOCA_MAX_UPLOAD_MB` | `15` | Largest accepted dictation upload |
+| `VOCA_DAILY_MEETING_MINUTES` | `240` | Minutes of meeting notes per person per day (separate from dictation) |
+| `VOCA_MAX_MEETING_MB` | `600` | Largest accepted meeting upload (the app sends about 1 MB a minute) |
 | `VOCA_HOST`, `VOCA_PORT` | `127.0.0.1`, `8787` | Where to listen (`PORT` also works for the port, as hosts set it) |
 
 ## Privacy and security

@@ -54,6 +54,9 @@ with wave.open(sys.argv[1], "wb") as recording:
 PY
 check "Czech transcription" "žluťoučký" "$(curl -s -X POST "$URL/v1/transcriptions?language=cs" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: audio/wav" --data-binary "@$WAV")"
+# The same tone as a one-channel meeting: the fake provider answers with three speakers.
+check "meeting notes" '"speaker":1' "$(curl -s -X POST "$URL/v1/meetings?language=cs" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: audio/wav" --data-binary "@$WAV")"
 rm -f "$WAV"
 
 check "runs as a non-root user" "voca" "$(docker exec "$NAME" id -un)"

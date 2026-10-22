@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     requests_per_minute: int = Field(default=30, gt=0)
     # Recordings are capped at 5 minutes on the desktop; 16 kHz mono 16-bit is ~9.6 MB.
     max_upload_mb: float = Field(default=15, gt=0)
+    # Meeting notes are counted separately from dictation. FLAC from the app is ~1 MB a minute.
+    daily_meeting_minutes: float = Field(default=240, gt=0)
+    max_meeting_mb: float = Field(default=600, gt=0)
 
     host: str = "127.0.0.1"
     # VOCA_PORT, or PORT as set by hosts like Railway and Render.
@@ -77,3 +80,7 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return int(self.max_upload_mb * 1024 * 1024)
+
+    @property
+    def max_meeting_bytes(self) -> int:
+        return int(self.max_meeting_mb * 1024 * 1024)

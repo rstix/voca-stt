@@ -3,6 +3,9 @@
     GET  /health             liveness check, no auth
     GET  /v1/me              who the token belongs to, and today's usage
     POST /v1/transcriptions  WAV recording in, text out (?language=en|cs|es)
+    POST /v1/meetings        meeting recording (FLAC or WAV; you + everyone else) in,
+                             segments with times and speakers out
+    POST /v1/warmup          someone started dictating: get the speech service connection ready
 
 Every /v1 request needs `Authorization: Bearer <token>`. Audio and transcripts are never logged
 or stored: the recording lives in memory for the length of the request.
@@ -19,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
-from .audio import wav_duration
+from .audio import meeting_audio_info, wav_duration
 from .auth import TokenRegistry, bearer_token
 from .config import Settings
 from .errors import ApiError, handle_api_error, handle_validation_error
@@ -30,6 +33,7 @@ log = logging.getLogger("voca")
 
 Language = Literal["en", "cs", "es"]
 WAV_TYPES = {"audio/wav", "audio/x-wav", "audio/wave"}
+FLAC_TYPES = {"audio/flac", "audio/x-flac"}
 # Shorter recordings can't contain a word; answer without paying for a provider call.
 MIN_SECONDS = 0.1
 
@@ -44,10 +48,27 @@ class TranscriptionResponse(_Response):
     duration_seconds: float
 
 
+class MeetingSegment(_Response):
+    start: float
+    end: float
+    # 0: the person recording. 1: everyone else (their computer's audio).
+    channel: int
+    speaker: int
+    text: str
+
+
+class MeetingResponse(_Response):
+    segments: list[MeetingSegment]
+    language: Language
+    duration_seconds: float
+
+
 class MeResponse(_Response):
     user: str
     minutes_used_today: float
     daily_limit_minutes: float
+    meeting_minutes_used_today: float
+    daily_meeting_limit_minutes: float
 
 
 def create_app(settings: Settings | None = None, provider: SpeechProvider | None = None) -> FastAPI:
@@ -56,6 +77,11 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
     tokens = TokenRegistry(settings.token_hashes())
     limiter = UsageLimiter(
         daily_limit_minutes=settings.daily_limit_minutes,
+        requests_per_minute=settings.requests_per_minute,
+    )
+    # Meetings have their own daily allowance, so one long meeting can't use up dictation.
+    meeting_limiter = UsageLimiter(
+        daily_limit_minutes=settings.daily_meeting_minutes,
         requests_per_minute=settings.requests_per_minute,
     )
 
@@ -97,6 +123,8 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
             user=user,
             minutes_used_today=round(limiter.minutes_used_today(user), 1),
             daily_limit_minutes=settings.daily_limit_minutes,
+            meeting_minutes_used_today=round(meeting_limiter.minutes_used_today(user), 1),
+            daily_meeting_limit_minutes=settings.daily_meeting_minutes,
         )
 
     @app.post("/v1/transcriptions", response_model=TranscriptionResponse)
@@ -131,6 +159,57 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
         )
         return TranscriptionResponse(
             text=transcript.text.strip(), language=language, duration_seconds=round(seconds, 2)
+        )
+
+    @app.post("/v1/meetings", response_model=MeetingResponse)
+    async def transcribe_meeting(
+        request: Request, user: User, language: Annotated[Language, Query()]
+    ) -> MeetingResponse:
+        content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if content_type not in FLAC_TYPES | WAV_TYPES:
+            raise ApiError(
+                415, "unsupported_media_type", "Send the meeting as audio/flac or audio/wav."
+            )
+        meeting_limiter.admit(user)
+        audio = await _read_body(request, settings.max_meeting_bytes)
+        info = meeting_audio_info(audio, flac=content_type in FLAC_TYPES)
+        if info.seconds < MIN_SECONDS:
+            return MeetingResponse(segments=[], language=language, duration_seconds=info.seconds)
+
+        reservation = meeting_limiter.reserve(user, info.seconds)
+        started = time.monotonic()
+        try:
+            transcript = await provider.transcribe_meeting(
+                audio, content_type=content_type, language=language, seconds=info.seconds
+            )
+        except ProviderError as error:
+            if not error.may_be_billed:
+                reservation.release()
+            raise ApiError(
+                error.status, "provider_error", error.message, retryable=error.retryable
+            ) from error
+        reservation.settle(transcript.seconds)
+        log.info(
+            "Transcribed a %.1f-minute %s meeting (%d segments) for %s in %d ms",
+            transcript.seconds / 60,
+            language,
+            len(transcript.segments),
+            user,
+            (time.monotonic() - started) * 1000,
+        )
+        return MeetingResponse(
+            segments=[
+                MeetingSegment(
+                    start=round(s.start, 2),
+                    end=round(s.end, 2),
+                    channel=s.channel,
+                    speaker=s.speaker,
+                    text=s.text,
+                )
+                for s in transcript.segments
+            ],
+            language=language,
+            duration_seconds=round(transcript.seconds, 2),
         )
 
     return app

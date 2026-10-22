@@ -4,12 +4,32 @@ Enable with VOCA_PROVIDER=fake. The text includes accented characters so pasting
 gets exercised too.
 """
 
-from . import Transcript
+from . import MeetingTranscript, Segment, Transcript
 
 _SENTENCES = {
     "en": "This is a test transcript from Voca.",
     "cs": "Zkušební přepis: příliš žluťoučký kůň úpěl ďábelské ódy.",
     "es": "Esta es una transcripción de prueba de Voca, señor.",
+}
+
+
+# (channel, speaker, text): you, then two other people.
+_MEETING = {
+    "en": [
+        (0, 0, "Hi, shall we start?"),
+        (1, 0, "Yes. First, the release date."),
+        (1, 1, "I think Friday works."),
+    ],
+    "cs": [
+        (0, 0, "Ahoj, můžeme začít?"),
+        (1, 0, "Jo. Nejdřív datum vydání."),
+        (1, 1, "Pátek by měl být v pořádku, žluťoučký kůň souhlasí."),
+    ],
+    "es": [
+        (0, 0, "Hola, ¿empezamos?"),
+        (1, 0, "Sí. Primero, la fecha de lanzamiento."),
+        (1, 1, "Creo que el viernes está bien, señor."),
+    ],
 }
 
 
@@ -19,6 +39,17 @@ class FakeProvider:
     async def transcribe(self, audio: bytes, *, language: str, seconds: float) -> Transcript:
         sentence = _SENTENCES.get(language, _SENTENCES["en"])
         return Transcript(text=f"{sentence} ({seconds:.1f} s)")
+
+    async def transcribe_meeting(
+        self, audio: bytes, *, content_type: str, language: str, seconds: float
+    ) -> MeetingTranscript:
+        lines = _MEETING.get(language, _MEETING["en"])
+        step = max(seconds, 3.0) / len(lines)
+        segments = [
+            Segment(start=i * step, end=(i + 1) * step, channel=c, speaker=s, text=text)
+            for i, (c, s, text) in enumerate(lines)
+        ]
+        return MeetingTranscript(segments=segments, seconds=seconds)
 
     async def warmup(self) -> None:
         return None
