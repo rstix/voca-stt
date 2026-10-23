@@ -41,10 +41,14 @@ use crate::{
 };
 
 pub fn run() {
+    log_crashes();
     tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
+                // Enough for a few weeks of dictation (the default, 40 kB, kept only a day or two).
+                .max_file_size(1_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
                 .build(),
         )
         .plugin(
@@ -95,10 +99,36 @@ pub fn run() {
         });
 }
 
+/// Writes crashes (panics) to the log file as well, with the thread and the place in the code.
+/// The crash message itself is only logged when it is fixed text, since others could contain
+/// anything.
+fn log_crashes() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let place = info
+            .location()
+            .map_or_else(|| "an unknown place".to_string(), ToString::to_string);
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .unwrap_or("message not logged");
+        log::error!(
+            "Crash in thread {} at {place}: {message}",
+            thread.name().unwrap_or("unnamed")
+        );
+        default_hook(info);
+    }));
+}
+
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Menu-bar app: no Dock icon. (The bundled app also sets LSUIElement in Info.plist.)
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    // So that problems after waking up can be matched with the log.
+    #[cfg(target_os = "macos")]
+    macos::power::log_sleep_and_wake();
 
     let config_dir = app.path().app_config_dir()?;
     let paths = Paths {

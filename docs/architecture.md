@@ -56,6 +56,11 @@
 | short-lived    | transcription and insertion, so the controller never blocks on them |
 | voca-key-tap   | the keyboard event tap for Fn + the key under Esc (`macos/fn_key.rs`) |
 
+The controller never waits without a limit: stopping the microphone gives up after 5 seconds
+(macOS's audio system can hang after the Mac wakes up), recordings nobody needs are stopped on
+another thread, and a crash while handling an event starts it over at idle instead of ending the
+thread.
+
 Deadlock rule: never hold an `AppState` lock while calling a Tauri API that waits for the main
 thread (menu, tray, shortcut registration). The exception is `settings_update`, which keeps
 settings changes from overwriting each other; it is never taken on the main thread. UI work
@@ -143,7 +148,8 @@ All files live in `~/Library/Application Support/com.vocastt.desktop/`:
   the recording (`mic.pcm`, `system.pcm`) until the meeting is transcribed.
 
 Logs are in `~/Library/Logs/com.vocastt.desktop/`. They contain phases and errors, never
-dictated text.
+dictated text. Shortcut presses, sleep and wake, and crashes (thread and place in the code) are
+logged too, so a shortcut that "stopped working" can be traced.
 
 ## Decisions
 
@@ -181,3 +187,4 @@ dictated text.
 | 30 | Fn + the key under Esc switches the language, also for the dictation being recorded | The owner noticed the wrong language only after starting to dictate. `Event::LanguageChanged` updates the recording's language in the state machine, so the transcription uses the new one and the pill shows it. AppKit monitors can't stop a key, so a CoreGraphics event tap on its own thread drops that key while Fn is held (otherwise it would type ` or § into the app), and switches on another thread. If macOS refuses the tap, the monitors still switch. The key doesn't count as a key combination with Fn, so it never cancels a dictation. |
 | 31 | While dictating, mute the Mac's sound output instead of pausing what's playing | The owner asked to pause YouTube or music. Since macOS 15.4, apps can't see what is playing (the MediaRemote now-playing API is restricted), and the play/pause key is a blind toggle that would start music when nothing was playing. Muting the default output device (Core Audio, the same switch as the mute key) is public and reliable. It starts 0.3 s into a recording, so taps and Fn+⌫ don't interrupt the music, and is undone as soon as the recording ends, but only if Voca muted it. Not during meeting notes, and it can be turned off. If Voca crashes while muted, the sound stays off until the mute key is pressed. |
 | 32 | Meetings are sent as one channel, the Mac's audio mixed into the microphone's; "You" is whoever spoke while the Mac was quiet | Sent as two channels, Deepgram transcribed the others twice without headphones: from the Mac, and from the microphone hearing the Mac's speakers. Removing those echoes by matching words failed on a real Czech meeting: the two copies were transcribed differently (colloquial vs standard forms, "fungujou"/"fungují") and often ran together with the person's own words in one line. Mixed, each thing said is heard once (the echo is a faint, slightly late copy, like a room's reverb), and diarization tells everyone apart. "You" comes from the audio instead: while packing, `flac.rs` notes when the Mac's audio had sound; a speaker the Mac was quiet for during most of their speech is the person recording. It also halves Deepgram's cost (it bills per channel). Speech over each other is transcribed less well than on separate channels; that is rare and was already the weak spot. |
+| 33 | The dictation controller never waits without a limit, and survives a crash | The owner found the shortcut (Fn or another) doing nothing after the Mac had slept, while it kept working in Wispr Flow. Both shortcuts end up at the controller thread, and it waited for the microphone to stop with no limit (`Recorder::stop` joined the audio thread): if Core Audio hangs, every later press queues up behind it. Stopping now gives up after 5 s with a readable error, unneeded recordings are stopped on another thread, and a panic while handling an event sends the controller back to idle (session numbers keep counting, so late events are ignored). Presses, ignored presses, sleep/wake and crashes are logged, since the cause isn't confirmed yet. |

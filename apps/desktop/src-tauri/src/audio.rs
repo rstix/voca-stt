@@ -10,7 +10,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU32, Ordering},
-        mpsc,
+        mpsc::{self, RecvTimeoutError},
     },
     thread,
     time::{Duration, Instant},
@@ -48,9 +48,18 @@ impl AudioClip {
 /// Called with a user-facing message when the microphone fails to start or stops working.
 pub type ErrorHandler = Arc<dyn Fn(String) + Send + Sync>;
 
+/// How long stopping a recording may take. Normally a few milliseconds; a Bluetooth microphone
+/// that is still starting up can take a couple of seconds. Longer means macOS's audio system is
+/// stuck (it can be, after the Mac wakes up), and dictation must not wait for it forever: the
+/// next shortcut press would do nothing.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+const STUCK: &str = "The microphone stopped responding, so this recording was lost. Try again; \
+                     if it keeps happening, quit Voca and open it again.";
+
 pub struct Recorder {
     stop: mpsc::Sender<()>,
-    thread: thread::JoinHandle<Result<AudioClip, String>>,
+    result: mpsc::Receiver<Result<AudioClip, String>>,
 }
 
 impl Recorder {
@@ -59,26 +68,55 @@ impl Recorder {
     /// level (RMS as `f32` bits) for the recording indicator. `requested_at` (the shortcut press)
     /// is only used to log how long the microphone took to start.
     pub fn start(level: Arc<AtomicU32>, on_error: ErrorHandler, requested_at: Instant) -> Recorder {
-        let (stop, stopped) = mpsc::channel();
-        let thread = thread::Builder::new()
-            .name("voca-audio".into())
-            .spawn(move || {
+        let report = on_error.clone();
+        Recorder::run(
+            move |stopped| {
                 let result = capture(stopped, level, on_error.clone(), requested_at);
                 if let Err(message) = &result {
                     on_error(message.clone());
                 }
                 result
-            })
-            .expect("failed to spawn audio thread");
-        Recorder { stop, thread }
+            },
+            report,
+        )
+    }
+
+    /// Runs `capture` on its own thread; it records until it receives the stop message.
+    fn run(
+        capture: impl FnOnce(mpsc::Receiver<()>) -> Result<AudioClip, String> + Send + 'static,
+        on_error: ErrorHandler,
+    ) -> Recorder {
+        let (stop, stopped) = mpsc::channel();
+        let (done, result) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("voca-audio".into())
+            .spawn(move || {
+                let _ = done.send(capture(stopped));
+            });
+        if let Err(err) = spawned {
+            log::error!("Couldn't start the audio thread: {err}");
+            on_error("Couldn't start recording. Try again.".to_string());
+        }
+        Recorder { stop, result }
     }
 
     /// Stops capturing and returns everything recorded so far.
     pub fn stop(self) -> Result<AudioClip, String> {
+        self.stop_within(STOP_TIMEOUT)
+    }
+
+    fn stop_within(self, timeout: Duration) -> Result<AudioClip, String> {
         let _ = self.stop.send(());
-        self.thread
-            .join()
-            .unwrap_or_else(|_| Err("The audio thread crashed".to_string()))
+        match self.result.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Timeout) => {
+                // The audio thread is left behind; whatever it reports later is for a session
+                // that is over, and is ignored.
+                log::error!("The microphone didn't stop within {timeout:?}; giving up on it");
+                Err(STUCK.to_string())
+            }
+            Err(RecvTimeoutError::Disconnected) => Err("The audio thread crashed".to_string()),
+        }
     }
 }
 
@@ -372,6 +410,47 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_errors() -> ErrorHandler {
+        Arc::new(|_| {})
+    }
+
+    #[test]
+    fn stopping_returns_the_recording() {
+        let recorder = Recorder::run(
+            |stopped| {
+                let _ = stopped.recv();
+                Ok(AudioClip {
+                    samples: vec![0.5; 160],
+                    sample_rate: 16_000,
+                })
+            },
+            no_errors(),
+        );
+        assert_eq!(recorder.stop().unwrap().samples.len(), 160);
+    }
+
+    #[test]
+    fn a_stuck_microphone_does_not_hold_up_dictation() {
+        // Like CoreAudio hanging after the Mac wakes up: the stop message is never read.
+        let recorder = Recorder::run(
+            |_stopped| {
+                thread::sleep(Duration::from_secs(30));
+                Err("too late".into())
+            },
+            no_errors(),
+        );
+        let started = Instant::now();
+        let result = recorder.stop_within(Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(result.unwrap_err().contains("stopped responding"));
+    }
+
+    #[test]
+    fn a_crashed_audio_thread_is_an_error() {
+        let recorder = Recorder::run(|_| panic!("boom"), no_errors());
+        assert_eq!(recorder.stop().unwrap_err(), "The audio thread crashed");
+    }
 
     #[test]
     fn duration_follows_sample_count() {

@@ -6,6 +6,7 @@
 
 use std::{
     collections::VecDeque,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -73,6 +74,9 @@ impl Controller {
     }
 
     pub fn shortcut_pressed(&self, at: Instant) {
+        // Logged here, before the controller sees it: if dictation ever hangs, the log shows
+        // presses arriving with nothing happening after them.
+        log::info!("Shortcut pressed");
         self.post(Message::ShortcutPressed { at });
     }
 
@@ -116,15 +120,36 @@ impl Worker {
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
             };
-            match message {
-                Some(Message::Event(event)) => self.dispatch(event),
-                Some(Message::ShortcutPressed { at }) => {
-                    let language = app_state::language(&self.app);
-                    self.dispatch(Event::ShortcutPressed { language, at });
+            // A crash (panic) while handling one event must not end dictation for the rest of
+            // the session: without this, every later press would do nothing.
+            let handled = panic::catch_unwind(AssertUnwindSafe(|| {
+                match message {
+                    Some(Message::Event(event)) => self.dispatch(event),
+                    Some(Message::ShortcutPressed { at }) => {
+                        let language = app_state::language(&self.app);
+                        self.dispatch(Event::ShortcutPressed { language, at });
+                    }
+                    None => {}
                 }
-                None => {}
+                self.tick();
+            }));
+            if handled.is_err() {
+                self.start_over();
             }
-            self.tick();
+        }
+    }
+
+    /// After a crash: drops whatever was going on, so the next press starts a new dictation.
+    fn start_over(&mut self) {
+        log::error!("Dictation crashed; starting over");
+        if let Some((_, recorder)) = self.recorder.take() {
+            discard(recorder);
+        }
+        self.watchdog = None;
+        self.clear_at = None;
+        self.machine.start_over();
+        if panic::catch_unwind(AssertUnwindSafe(|| self.publish())).is_err() {
+            log::error!("Couldn't update the status after the crash");
         }
     }
 
@@ -268,7 +293,7 @@ impl Worker {
             }
             Effect::DiscardAudio { session } => {
                 if let Some(recorder) = self.take_recorder(session) {
-                    let _ = recorder.stop();
+                    discard(recorder);
                 }
             }
             Effect::Transcribe {
@@ -342,7 +367,7 @@ impl Worker {
         };
         let recorder = Recorder::start(self.level.clone(), on_error, pressed_at);
         if let Some((_, previous)) = self.recorder.replace((session, recorder)) {
-            let _ = previous.stop();
+            discard(previous);
         }
         self.watchdog = watchdog::Watchdog::arm(&self.app, session);
     }
@@ -358,10 +383,17 @@ impl Worker {
     }
 }
 
+/// Stops a recording nobody needs, on another thread: the controller never waits for it.
+fn discard(recorder: Recorder) {
+    thread::spawn(move || {
+        let _ = recorder.stop();
+    });
+}
+
 /// Runs background work so that a crash (panic) inside it still ends with an error event:
 /// otherwise the state machine would wait in "Transcribing…" or "Pasting…" forever.
 fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| {
+    panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
         log::error!("Background work crashed");
         Err("Something went wrong inside Voca. Try again.".to_string())
     })

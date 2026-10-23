@@ -118,6 +118,7 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Settings → turn "Mute other sounds" off, dictate with music playing | The music keeps playing. |
 | Quick tap of the shortcut with music playing | The music doesn't stop. |
 | Use AirPods or another Bluetooth mic | Note whether the first words are cut off (the Bluetooth mic takes time to start). |
+| Leave the Mac to sleep (an hour, or close the lid), wake it, dictate | Dictation works on the first press. If it doesn't: is the Voca icon still in the menu bar, does its menu open, and what does the pill show? Send the last lines of the log (Settings → "Open logs"). |
 | Quit from the menu bar | The app exits. |
 
 ## 6. Transcription (Milestone 2)

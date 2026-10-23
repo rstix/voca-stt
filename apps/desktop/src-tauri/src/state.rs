@@ -221,6 +221,12 @@ impl Machine {
         &self.state
     }
 
+    /// Back to idle whatever is going on, after a crash while handling an event. Session numbers
+    /// keep counting, so anything still in flight is ignored when it arrives.
+    pub fn start_over(&mut self) {
+        self.state = State::Idle;
+    }
+
     /// Whether there is a failed recording that [`Event::RetryRequested`] would send again.
     pub fn can_retry(&self) -> bool {
         self.failed.is_some()
@@ -460,7 +466,13 @@ impl Machine {
             // Anything else is a duplicate or stale event (key repeat, a press while busy, a late
             // result from an abandoned session, ...) and is ignored.
             (state, event) => {
-                log::debug!("Ignored {} while {}", event.name(), phase_name(&state));
+                // A press that does nothing is what "the shortcut stopped working" looks like:
+                // the log says why.
+                if matches!(event, Event::ShortcutPressed { .. }) {
+                    log::info!("Shortcut pressed while {}: ignored", phase_name(&state));
+                } else {
+                    log::debug!("Ignored {} while {}", event.name(), phase_name(&state));
+                }
                 (state, vec![])
             }
         }
@@ -685,6 +697,32 @@ mod tests {
             .is_empty()
         );
         assert_eq!(idle.state(), &State::Idle);
+    }
+
+    #[test]
+    fn starting_over_lets_the_next_press_work() {
+        let t0 = Instant::now();
+        let mut machine = finalizing(t0);
+        machine.start_over();
+        assert_eq!(machine.state(), &State::Idle);
+        let effects = machine.handle(Event::ShortcutPressed {
+            language: EN,
+            at: t0,
+        });
+        assert_eq!(effects[0], Effect::StartAudio { session: 2 });
+        // The old session's transcript arrives late: ignored.
+        assert!(
+            machine
+                .handle(Event::TranscriptReady {
+                    session: 1,
+                    text: "old".into(),
+                })
+                .is_empty()
+        );
+        assert!(matches!(
+            machine.state(),
+            State::Recording { session: 2, .. }
+        ));
     }
 
     #[test]
