@@ -1,7 +1,7 @@
 //! The menu-bar icon and its menu: status, retrying a failed dictation, meeting notes, language
 //! switch, recent dictations, settings, quit.
 
-use std::{sync::atomic::Ordering, time::Duration};
+use std::sync::atomic::Ordering;
 
 use tauri::{
     AppHandle, Manager, Wry,
@@ -14,7 +14,7 @@ use tauri::{
 use crate::{
     app_state::{self, AppState},
     history::Entry,
-    meetings::{self, Meetings},
+    meetings::{self, LiveMeeting, Meetings},
     settings::{Language, Settings},
     shortcut,
     state::{Event, Outcome, StateView},
@@ -62,8 +62,8 @@ pub fn refresh_title(app: &AppHandle) {
 
 fn current_title(app: &AppHandle) -> Option<String> {
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
-    let meeting = app.state::<Meetings>().recording_since();
-    menu_bar_title(&settings, meeting.map(|since| since.elapsed()))
+    let meeting = app.state::<Meetings>().recording();
+    menu_bar_title(&settings, meeting)
 }
 
 fn rebuild(app: &AppHandle) {
@@ -71,7 +71,11 @@ fn rebuild(app: &AppHandle) {
         return;
     };
     let status = app.state::<AppState>().status.lock().unwrap().clone();
-    let meeting = app.state::<Meetings>().recording_since().is_some();
+    // A paused meeting isn't recording: the menu bar shows the normal icon (and "❚❚" by the clock).
+    let meeting = app
+        .state::<Meetings>()
+        .recording()
+        .is_some_and(|meeting| !meeting.paused);
     let recording = meeting || matches!(status, StateView::Recording { .. });
     let _ = tray.set_title(current_title(app).as_deref());
     let _ = tray.set_icon(Some(if recording { RECORDING_ICON } else { IDLE_ICON }));
@@ -128,7 +132,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )?;
 
     let meetings = app.state::<Meetings>();
-    let meeting_item = if meetings.recording_since().is_some() {
+    let live = meetings.recording();
+    let meeting_item = if live.is_some() {
         MenuItem::with_id(
             app,
             "meeting:stop",
@@ -145,6 +150,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             None::<&str>,
         )?
     };
+    let (pause_id, pause_label) = if live.is_some_and(|meeting| meeting.paused) {
+        ("meeting:resume", "Resume Meeting Notes")
+    } else {
+        ("meeting:pause", "Pause Meeting Notes")
+    };
+    let pause_item = MenuItem::with_id(app, pause_id, pause_label, true, None::<&str>)?;
     let notes_item = MenuItem::with_id(
         app,
         "meeting:open",
@@ -205,23 +216,28 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Voca", true, Some("CmdOrCtrl+Q"))?;
 
-    Menu::with_items(
-        app,
-        &[
-            &status_item,
-            &cancel_item,
-            &retry_item,
-            &PredefinedMenuItem::separator(app)?,
-            &meeting_item,
-            &notes_item,
-            &PredefinedMenuItem::separator(app)?,
-            &language_menu,
-            &recent_menu,
-            &PredefinedMenuItem::separator(app)?,
-            &settings_item,
-            &quit_item,
-        ],
-    )
+    let separators = [
+        PredefinedMenuItem::separator(app)?,
+        PredefinedMenuItem::separator(app)?,
+        PredefinedMenuItem::separator(app)?,
+    ];
+    let mut items: Vec<&dyn IsMenuItem<Wry>> =
+        vec![&status_item, &cancel_item, &retry_item, &separators[0]];
+    // Pausing only while a meeting is being recorded.
+    if live.is_some() {
+        items.push(&pause_item);
+    }
+    items.extend([
+        &meeting_item as &dyn IsMenuItem<Wry>,
+        &notes_item,
+        &separators[1],
+        &language_menu,
+        &recent_menu,
+        &separators[2],
+        &settings_item,
+        &quit_item,
+    ]);
+    Menu::with_items(app, &items)
 }
 
 fn as_items<T: IsMenuItem<Wry>>(items: &[T]) -> Vec<&dyn IsMenuItem<Wry>> {
@@ -248,10 +264,13 @@ fn status_line(status: &StateView, settings: &Settings) -> String {
     }
 }
 
-/// Text next to the icon: how long a meeting has been recording, and the language code (e.g.
-/// "CS") once a language shortcut is set.
-fn menu_bar_title(settings: &Settings, meeting: Option<Duration>) -> Option<String> {
-    let clock = meeting.map(|elapsed| format!("● {}", meetings::timestamp(elapsed.as_secs_f64())));
+/// Text next to the icon: how long a meeting has been recording ("● 12:34", or "❚❚ 12:34" while
+/// paused), and the language code (e.g. "CS") once a language shortcut is set.
+fn menu_bar_title(settings: &Settings, meeting: Option<LiveMeeting>) -> Option<String> {
+    let clock = meeting.map(|meeting| {
+        let mark = if meeting.paused { "❚❚" } else { "●" };
+        format!("{mark} {}", meetings::timestamp(meeting.seconds))
+    });
     let language =
         (!settings.language_shortcut.is_empty()).then(|| settings.language.code().to_uppercase());
     match (clock, language) {
@@ -301,6 +320,22 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     } else if id == "meeting:stop" {
         let app = app.clone();
         std::thread::spawn(move || meetings::stop(&app, None, None));
+        Ok(())
+    } else if id == "meeting:pause" || id == "meeting:resume" {
+        // Resuming waits for the microphone: off the main thread.
+        let app = app.clone();
+        let pause = id == "meeting:pause";
+        std::thread::spawn(move || {
+            let result = if pause {
+                meetings::pause(&app)
+            } else {
+                meetings::resume(&app)
+            };
+            if result.is_err() {
+                // The Meetings page says what went wrong.
+                windows::show_meetings(&app);
+            }
+        });
         Ok(())
     } else if id == "meeting:open" {
         windows::show_meetings(app);
@@ -360,10 +395,22 @@ mod tests {
 
     #[test]
     fn the_menu_bar_shows_how_long_a_meeting_has_been_recording() {
-        let minutes = Some(Duration::from_secs(12 * 60 + 34));
+        let minutes = Some(LiveMeeting {
+            id: 1,
+            seconds: 12.0 * 60.0 + 34.5,
+            paused: false,
+        });
         assert_eq!(
             menu_bar_title(&Settings::default(), minutes).as_deref(),
             Some("● 12:34")
+        );
+        let paused = minutes.map(|meeting| LiveMeeting {
+            paused: true,
+            ..meeting
+        });
+        assert_eq!(
+            menu_bar_title(&Settings::default(), paused).as_deref(),
+            Some("❚❚ 12:34")
         );
         let switchable = Settings {
             language_shortcut: "Control+Alt+KeyL".into(),

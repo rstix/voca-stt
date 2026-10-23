@@ -71,6 +71,8 @@ pub fn run() {
             commands::test_connection,
             commands::list_meetings,
             commands::start_meeting,
+            commands::pause_meeting,
+            commands::resume_meeting,
             commands::stop_meeting,
             commands::get_meeting,
             commands::transcribe_meeting,

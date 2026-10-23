@@ -305,6 +305,20 @@ impl AudioInput {
         })
     }
 
+    /// Stops the device delivering audio until [`AudioInput::resume`] (for a microphone, macOS's
+    /// recording indicator goes off).
+    pub fn pause(&self) -> Result<(), String> {
+        self.stream
+            .pause()
+            .map_err(|err| format!("Couldn't pause the recording: {err}"))
+    }
+
+    pub fn resume(&self) -> Result<(), String> {
+        self.stream
+            .play()
+            .map_err(|err| format!("Couldn't resume the recording: {err}"))
+    }
+
     /// Takes the audio delivered since the last call.
     pub fn take(&self) -> Vec<f32> {
         let mut samples = self

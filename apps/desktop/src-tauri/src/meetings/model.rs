@@ -1,7 +1,10 @@
 //! Meetings as stored on disk, and the rules for them. Nothing here touches the disk, the
 //! microphone or the network, so all of it is covered by unit tests.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +40,9 @@ const YOU_MAX_MAC_SHARE: f64 = 0.5;
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Status {
     Recording,
+    /// Recorded and kept on this Mac, waiting for the person to transcribe it (that is when it
+    /// costs money) or delete it.
+    Recorded,
     Transcribing,
     Done,
     /// Transcribing failed, or recording stopped because of a problem. The audio is kept, so it
@@ -51,7 +57,10 @@ pub enum Status {
 impl Status {
     /// Whether the kept audio can be sent to the server.
     pub fn can_transcribe(&self) -> bool {
-        matches!(self, Status::Failed { .. } | Status::Interrupted)
+        matches!(
+            self,
+            Status::Recorded | Status::Failed { .. } | Status::Interrupted
+        )
     }
 
     /// Whether the meeting can be deleted: not while Voca is still working on it.
@@ -68,6 +77,46 @@ impl Status {
                 message: "Voca quit before the transcript arrived. Transcribe it again.".into(),
             },
             other => other,
+        }
+    }
+}
+
+/// How long a meeting has been recorded, leaving out pauses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clock {
+    /// Recorded before the current stretch.
+    before: Duration,
+    /// When the current stretch started; `None` while paused.
+    running_since: Option<Instant>,
+}
+
+impl Clock {
+    pub fn start(now: Instant) -> Clock {
+        Clock {
+            before: Duration::ZERO,
+            running_since: Some(now),
+        }
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.before
+            + self
+                .running_since
+                .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
+    }
+
+    pub fn paused(&self) -> bool {
+        self.running_since.is_none()
+    }
+
+    pub fn pause(&mut self, now: Instant) {
+        self.before = self.elapsed(now);
+        self.running_since = None;
+    }
+
+    pub fn resume(&mut self, now: Instant) {
+        if self.paused() {
+            self.running_since = Some(now);
         }
     }
 }
@@ -660,6 +709,23 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_leaves_out_pauses() {
+        let t0 = Instant::now();
+        let at = |seconds| t0 + Duration::from_secs(seconds);
+        let mut clock = Clock::start(t0);
+        assert_eq!(clock.elapsed(at(60)), Duration::from_secs(60));
+        clock.pause(at(60));
+        assert!(clock.paused());
+        // Ten minutes paused: still one minute.
+        assert_eq!(clock.elapsed(at(660)), Duration::from_secs(60));
+        clock.resume(at(660));
+        assert_eq!(clock.elapsed(at(690)), Duration::from_secs(90));
+        // Resuming twice doesn't restart the stretch.
+        clock.resume(at(700));
+        assert_eq!(clock.elapsed(at(700)), Duration::from_secs(100));
+    }
+
+    #[test]
     fn work_in_progress_is_stopped_after_a_crash() {
         assert_eq!(Status::Recording.recovered(), Status::Interrupted);
         assert!(Status::Transcribing.recovered().can_transcribe());
@@ -673,6 +739,9 @@ mod tests {
         };
         assert!(failed.can_transcribe() && failed.can_delete());
         assert!(Status::Interrupted.can_transcribe());
+        // Recorded, waiting for the person: it can be transcribed or thrown away.
+        assert!(Status::Recorded.can_transcribe() && Status::Recorded.can_delete());
+        assert_eq!(Status::Recorded.recovered(), Status::Recorded);
         assert!(!Status::Done.can_transcribe() && Status::Done.can_delete());
         for busy in [Status::Recording, Status::Transcribing] {
             assert!(!busy.can_transcribe() && !busy.can_delete());

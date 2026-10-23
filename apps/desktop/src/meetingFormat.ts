@@ -39,6 +39,8 @@ export function statusLabel(meeting: Meeting): string {
   switch (meeting.status.state) {
     case "recording":
       return "Recording…";
+    case "recorded":
+      return "Not transcribed yet";
     case "transcribing":
       return "Transcribing…";
     case "done":

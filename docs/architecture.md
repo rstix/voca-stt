@@ -113,7 +113,13 @@ can run at once).
   nothing for a while) is filled with silence.
 - Problems with the Mac's audio never stop the meeting: if it can't start, stops working or can't
   be written, the microphone goes on, and the meeting gets a note saying what happened and when.
-- Stopping sends the meeting to be transcribed in the background: `flac.rs` packs the recording
+- Pausing writes what was recorded so far and turns the devices off (`AudioInput::pause`; a device
+  that can't be paused keeps delivering, and that audio is thrown away). Resuming continues both
+  files from where the longer one ended, so they stay in step. The clock (`model::Clock`) leaves
+  pauses out: the menu bar shows `● 12:34`, or `❚❚ 12:34` while paused, and the 4-hour limit
+  counts recorded time.
+- Stopping keeps the meeting as "recorded": it waits until the person clicks **Transcribe**
+  (that is when it costs money) or deletes it. Transcribing runs in the background: `flac.rs` packs the recording
   into FLAC a block at a time (`flacenc`, pure Rust; about half the size, lossless), as one
   channel: the microphone with the Mac's audio mixed in. The Mac's audio is only mixed in if it
   has at least 3 seconds of sound (one notification sound isn't a call); otherwise, or if it
@@ -121,8 +127,8 @@ can run at once).
   for each tenth of a second whether the Mac's audio had sound (for "You", below). Then
   `transcribe::transcribe_meeting` uploads it to `/v1/meetings`. The transcript is saved as
   `transcript.json` and the recording is deleted.
-- A meeting's status (`model.rs`): recording → transcribing → done, or failed (the recording is
-  kept, **Transcribe** sends it again). A meeting found "recording" at startup becomes
+- A meeting's status (`model.rs`): recording → recorded → transcribing → done, or failed (the
+  recording is kept, **Transcribe** sends it again). A meeting found "recording" at startup becomes
   interrupted, one found "transcribing" becomes failed; both can be transcribed.
 - One meeting records at a time. Recordings under 2 seconds are thrown away, and recording stops
   at 4 hours (the server's limit). The menu bar shows the elapsed time.
@@ -188,3 +194,4 @@ logged too, so a shortcut that "stopped working" can be traced.
 | 31 | While dictating, mute the Mac's sound output instead of pausing what's playing | The owner asked to pause YouTube or music. Since macOS 15.4, apps can't see what is playing (the MediaRemote now-playing API is restricted), and the play/pause key is a blind toggle that would start music when nothing was playing. Muting the default output device (Core Audio, the same switch as the mute key) is public and reliable. It starts 0.3 s into a recording, so taps and Fn+⌫ don't interrupt the music, and is undone as soon as the recording ends, but only if Voca muted it. Not during meeting notes, and it can be turned off. If Voca crashes while muted, the sound stays off until the mute key is pressed. |
 | 32 | Meetings are sent as one channel, the Mac's audio mixed into the microphone's; "You" is whoever spoke while the Mac was quiet | Sent as two channels, Deepgram transcribed the others twice without headphones: from the Mac, and from the microphone hearing the Mac's speakers. Removing those echoes by matching words failed on a real Czech meeting: the two copies were transcribed differently (colloquial vs standard forms, "fungujou"/"fungují") and often ran together with the person's own words in one line. Mixed, each thing said is heard once (the echo is a faint, slightly late copy, like a room's reverb), and diarization tells everyone apart. "You" comes from the audio instead: while packing, `flac.rs` notes when the Mac's audio had sound; a speaker the Mac was quiet for during most of their speech is the person recording. It also halves Deepgram's cost (it bills per channel). Speech over each other is transcribed less well than on separate channels; that is rare and was already the weak spot. |
 | 33 | The dictation controller never waits without a limit, and survives a crash | The owner found the shortcut (Fn or another) doing nothing after the Mac had slept, while it kept working in Wispr Flow. Both shortcuts end up at the controller thread, and it waited for the microphone to stop with no limit (`Recorder::stop` joined the audio thread): if Core Audio hangs, every later press queues up behind it. Stopping now gives up after 5 s with a readable error, unneeded recordings are stopped on another thread, and a panic while handling an event sends the controller back to idle (session numbers keep counting, so late events are ignored). Presses, ignored presses, sleep/wake and crashes are logged, since the cause isn't confirmed yet. |
+| 34 | Meetings can be paused, and are transcribed only when the person asks | The owner records meetings that sometimes turn out to have nothing worth keeping, and transcribing is what costs money (Deepgram bills per minute; recording is free). A stopped meeting stays "recorded" until **Transcribe** or **Delete**, so its audio can stay on disk longer than before (the owner's choice; the Meetings page says it's kept until then). Pausing stops the devices rather than throwing audio away, so the microphone indicator goes off and nothing is captured meanwhile. |

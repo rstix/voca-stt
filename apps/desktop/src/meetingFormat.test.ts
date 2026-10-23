@@ -33,6 +33,12 @@ describe("statusLabel", () => {
     note: null,
   });
 
+  it("says when a recording waits to be transcribed", () => {
+    expect(statusLabel(meeting({ state: "recorded" }))).toBe(
+      "Not transcribed yet",
+    );
+  });
+
   it("says nothing once the transcript is ready", () => {
     expect(statusLabel(meeting({ state: "done" }))).toBe("");
     expect(statusLabel(meeting({ state: "failed", message: "Offline" }))).toBe(
