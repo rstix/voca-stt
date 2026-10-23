@@ -54,6 +54,32 @@ def test_no_alternatives_means_no_text():
     assert transcribe(provider_with(handler)) == ""
 
 
+@pytest.mark.parametrize(
+    ("language", "said", "written"),
+    [
+        ("cs", "A 10 metrika může být kolik je errorů.", "A ten metrika může být kolik je errorů."),
+        (
+            "cs",
+            "10 Sentinel, že jo. 10 kluk nám to řekne.",
+            "Ten Sentinel, že jo. Ten kluk nám to řekne.",
+        ),
+        ("cs", "Nebo jaká by tady byl 10:10 selhání.", "Nebo jaká by tady byl ten ten selhání."),
+        # Real numbers (Deepgram writes Czech ones as words anyway) stay as they are.
+        (
+            "cs",
+            "Je to 100 dolarů, 10,5 procenta, v 10:30.",
+            "Je to 100 dolarů, 10,5 procenta, v 10:30.",
+        ),
+        ("en", "I counted 10 of them.", "I counted 10 of them."),
+    ],
+)
+def test_czech_ten_is_not_a_number(language, said, written):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=deepgram_answer(said))
+
+    assert transcribe(provider_with(handler), language=language) == written
+
+
 def provider_error(status: int, body: dict | str | None = None) -> ProviderError:
     def handler(_request: httpx.Request) -> httpx.Response:
         if isinstance(body, dict):
@@ -211,6 +237,13 @@ def test_meetings_ask_for_channels_speakers_and_utterances():
                             "transcript": " Ahoj. ",
                         },
                         {"start": 6.5, "end": 7.0, "channel": 1, "speaker": 0, "transcript": ""},
+                        {
+                            "start": 8.0,
+                            "end": 9.0,
+                            "channel": 0,
+                            "speaker": 0,
+                            "transcript": "10 Sentinel.",
+                        },
                     ],
                 },
             },
@@ -227,6 +260,7 @@ def test_meetings_ask_for_channels_speakers_and_utterances():
     assert [(s.start, s.channel, s.speaker, s.text) for s in result.segments] == [
         (0.5, 0, 0, "Ahoj."),
         (4.0, 1, 1, "Jo."),
+        (8.0, 0, 0, "Ten Sentinel."),
     ]
     assert result.seconds == 125.5
 

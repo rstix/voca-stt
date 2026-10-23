@@ -16,14 +16,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     app_state::{self, events},
     audio::{ErrorHandler, Recorder},
     insert,
+    meetings::Meetings,
+    output,
     permissions::{self, PermissionState},
-    state::{Effect, Event, MAX_RECORDING, Machine, SessionId, State, StateView},
+    state::{Effect, Event, MAX_RECORDING, MIN_RECORDING, Machine, SessionId, State, StateView},
     transcribe, windows,
 };
 
@@ -58,6 +60,7 @@ impl Controller {
             watchdog: None,
             published: StateView::Idle,
             published_retry: false,
+            quiet_checked: false,
         };
         thread::Builder::new()
             .name("voca-controller".into())
@@ -99,6 +102,8 @@ struct Worker {
     published: StateView,
     /// Whether the menu currently offers "Retry Last Dictation".
     published_retry: bool,
+    /// Whether this recording has been checked for muting the Mac's sound.
+    quiet_checked: bool,
 }
 
 impl Worker {
@@ -182,6 +187,16 @@ impl Worker {
         let level = f32::from_bits(self.level.load(Ordering::Relaxed));
         let _ = self.app.emit_to(windows::OVERLAY, events::LEVEL, level);
 
+        // Mute other sounds once it's clearly a dictation, so a quick tap or a quick Fn+⌫
+        // doesn't interrupt the music. Not during meeting notes: the call would go quiet.
+        if !self.quiet_checked && now.duration_since(started_at) >= MIN_RECORDING {
+            self.quiet_checked = true;
+            let meeting = self.app.state::<Meetings>().recording_since().is_some();
+            if app_state::mute_while_dictating(&self.app) && !meeting {
+                output::mute_others();
+            }
+        }
+
         let release = if now.duration_since(started_at) >= MAX_RECORDING {
             log::warn!("Recording reached the {MAX_RECORDING:?} limit; stopping");
             true
@@ -234,6 +249,11 @@ impl Worker {
         let view = StateView::from(self.machine.state());
         if view == self.published {
             return;
+        }
+        // The recording ended (or was cancelled): the sound comes back right away.
+        if !matches!(view, StateView::Recording { .. }) {
+            self.quiet_checked = false;
+            output::unmute_others();
         }
         let was_visible = self.published != StateView::Idle;
         let visible = view != StateView::Idle;

@@ -10,7 +10,9 @@
 
 Voca does **not** need Input Monitoring or Screen Recording (System Audio Recording is the "only
 audio" part of that settings page). The global shortcut uses the standard macOS hotkey API, which
-doesn't require a permission.
+doesn't require a permission. With Fn as the shortcut, Accessibility also lets Voca watch the Fn
+key and keep Fn + the key under Esc from typing a character (a keyboard event tap). Muting the
+sound while dictating needs no permission.
 
 macOS asks for System Audio Recording the first time a meeting starts. There is no public API to
 check it beforehand, so it doesn't appear in Settings → Permissions; a meeting whose Mac audio was

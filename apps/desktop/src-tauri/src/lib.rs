@@ -19,6 +19,7 @@ mod invite;
 #[cfg(target_os = "macos")]
 mod macos;
 mod meetings;
+mod output;
 mod permissions;
 mod settings;
 mod shortcut;
@@ -89,8 +90,11 @@ pub fn run() {
             tauri::RunEvent::ExitRequested {
                 code: None, api, ..
             } => api.prevent_exit(),
-            // Quitting: keep a meeting that is being recorded.
-            tauri::RunEvent::Exit => meetings::shut_down(app),
+            // Quitting: keep a meeting that is being recorded, and turn the sound back on.
+            tauri::RunEvent::Exit => {
+                meetings::shut_down(app);
+                output::unmute_others();
+            }
             _ => {}
         });
 }

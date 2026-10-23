@@ -13,22 +13,22 @@ _SENTENCES = {
 }
 
 
-# (channel, speaker, text): you, then two other people.
+# (channel, speaker, text): you, then two other people, on one channel like the app sends.
 _MEETING = {
     "en": [
         (0, 0, "Hi, shall we start?"),
-        (1, 0, "Yes. First, the release date."),
-        (1, 1, "I think Friday works."),
+        (0, 1, "Yes. First, the release date."),
+        (0, 2, "I think Friday works."),
     ],
     "cs": [
         (0, 0, "Ahoj, můžeme začít?"),
-        (1, 0, "Jo. Nejdřív datum vydání."),
-        (1, 1, "Pátek by měl být v pořádku, žluťoučký kůň souhlasí."),
+        (0, 1, "Jo. Nejdřív datum vydání."),
+        (0, 2, "Pátek by měl být v pořádku, žluťoučký kůň souhlasí."),
     ],
     "es": [
         (0, 0, "Hola, ¿empezamos?"),
-        (1, 0, "Sí. Primero, la fecha de lanzamiento."),
-        (1, 1, "Creo que el viernes está bien, señor."),
+        (0, 1, "Sí. Primero, la fecha de lanzamiento."),
+        (0, 2, "Creo que el viernes está bien, señor."),
     ],
 }
 

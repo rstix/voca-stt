@@ -21,7 +21,8 @@ class Segment:
 
     start: float
     end: float
-    # 0: the person recording (their microphone). 1: everyone else (their computer's audio).
+    # The app sends one channel (its microphone with the computer's audio mixed in). Older apps
+    # sent two: 0 the person recording (their microphone), 1 everyone else (the computer's audio).
     channel: int
     # Who spoke within the channel, numbered from 0 by the speech service.
     speaker: int
@@ -59,7 +60,7 @@ class SpeechProvider(Protocol):
     async def transcribe_meeting(
         self, audio: bytes, *, content_type: str, language: str, seconds: float
     ) -> MeetingTranscript:
-        """Transcribes a meeting (FLAC or WAV, one channel per side) with speakers told apart.
+        """Transcribes a meeting (FLAC or WAV, one or two channels) with speakers told apart.
         Raises ProviderError on failure."""
         ...
 

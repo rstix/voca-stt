@@ -79,11 +79,14 @@ twice. For the same reason those still count against the daily limit.
 | `provider_error` (422/502/503/504) | Deepgram refused, failed or was unreachable; the message says which |
 
 `POST /v1/meetings?language=…` is for meeting notes. The app sends the whole meeting after it
-ends, as FLAC (or WAV) with two channels: the person's microphone, and their computer's audio
-(everyone else). The server asks Deepgram to transcribe each channel and tell speakers apart,
-and answers with segments in time order:
+ends, as FLAC (or WAV): one channel, the person's microphone with their computer's audio
+(everyone else) mixed in. (Older apps sent the two as separate channels, which still works.)
+The server asks Deepgram to transcribe each channel and tell speakers apart, and answers with
+segments in time order:
 `{"segments": [{"start": 0.5, "end": 2.0, "channel": 0, "speaker": 0, "text": "…"}], …}`.
-Channel 0 is the person recording; on channel 1, `speaker` numbers the others from 0. Meetings
+`speaker` numbers the people within a channel from 0; the app works out which one is the person
+recording. For Czech, Deepgram's "10" for the word "ten" ("that") is turned back into "ten", in
+dictations too. Meetings
 can be up to 4 hours and `VOCA_MAX_MEETING_MB`, and count against their own daily allowance,
 `VOCA_DAILY_MEETING_MINUTES`. The length is counted from the FLAC frames (not just the file's
 header) before transcribing, and settled with the length Deepgram measured afterwards.

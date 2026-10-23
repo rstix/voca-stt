@@ -3,6 +3,7 @@
 
 pub mod fn_key;
 pub mod keyboard;
+pub mod output;
 pub mod pasteboard;
 pub mod permissions;
 pub mod power;

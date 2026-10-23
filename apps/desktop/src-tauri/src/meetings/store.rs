@@ -189,6 +189,7 @@ mod tests {
         store.save(&done).unwrap();
         let transcript = Transcript {
             channels: 1,
+            you: Vec::new(),
             segments: vec![Segment {
                 start: 0.0,
                 end: 1.0,

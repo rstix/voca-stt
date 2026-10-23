@@ -34,7 +34,8 @@ class AudioInfo:
 
 def meeting_audio_info(data: bytes, *, flac: bool) -> AudioInfo:
     """Length and channels of a meeting recording (FLAC or WAV), or raises ApiError. The app sends
-    two channels: the person's microphone, and their computer's audio (everyone else)."""
+    one channel (its microphone with the computer's audio mixed in); older apps sent the two as
+    separate channels."""
     info = _flac_info(data) if flac else _wav_info(data)
     if info.channels not in (1, 2):
         raise ApiError(400, "invalid_audio", "Meeting recordings need one or two channels.")
