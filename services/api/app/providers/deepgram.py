@@ -5,6 +5,7 @@ are logged; the person dictating gets a short message saying what to do.
 """
 
 import logging
+import re
 import time
 
 import httpx2 as httpx
@@ -65,7 +66,7 @@ class DeepgramProvider:
     async def transcribe(self, audio: bytes, *, language: str, seconds: float) -> Transcript:
         params = {"model": self._model, "language": language, "smart_format": "true"}
         response = await self._listen(audio, "audio/wav", params)
-        return Transcript(text=_transcript_text(response))
+        return Transcript(text=_fixed(_transcript_text(response), language))
 
     async def transcribe_meeting(
         self, audio: bytes, *, content_type: str, language: str, seconds: float
@@ -74,14 +75,14 @@ class DeepgramProvider:
             "model": self._model,
             "language": language,
             "smart_format": "true",
-            # One channel per side (you, everyone else), speakers told apart within each, and
-            # the text split into utterances with times.
+            # Each channel on its own (the app sends one; older apps sent you and everyone else
+            # as two), speakers told apart within each, and the text in utterances with times.
             "multichannel": "true",
             "diarize": "true",
             "utterances": "true",
         }
         response = await self._listen(audio, content_type, params, timeout=MEETING_TIMEOUT)
-        return _meeting_transcript(response, fallback_seconds=seconds)
+        return _meeting_transcript(response, language=language, fallback_seconds=seconds)
 
     async def _listen(
         self,
@@ -130,6 +131,26 @@ class DeepgramProvider:
         await self._client.aclose()
 
 
+# Deepgram formats the English number "ten" as 10 even in Czech, where "ten" means "that": "ten
+# Sentinel" came back as "10 Sentinel", and "ten ten" as "10:10". Czech numbers stay words ("pět",
+# "deset"), so in Czech a 10 (or 10:10) standing on its own was "ten".
+_CZECH_TEN = re.compile(r"(?<![\d.,:])\b10(?::10)?\b(?![.,:]?\d)")
+_SENTENCE_START = re.compile(r"(?:^|[.!?…]\s+)$")
+
+
+def _fixed(text: str, language: str) -> str:
+    """Undoes formatting Deepgram gets wrong for a language."""
+    if language != "cs":
+        return text
+
+    def ten(match: re.Match[str]) -> str:
+        words = "ten ten" if ":" in match.group() else "ten"
+        at_start = _SENTENCE_START.search(text, 0, match.start()) is not None
+        return words.capitalize() if at_start else words
+
+    return _CZECH_TEN.sub(ten, text)
+
+
 def _transcript_text(response: httpx.Response) -> str:
     try:
         body = response.json()
@@ -142,7 +163,9 @@ def _transcript_text(response: httpx.Response) -> str:
         ) from error
 
 
-def _meeting_transcript(response: httpx.Response, *, fallback_seconds: float) -> MeetingTranscript:
+def _meeting_transcript(
+    response: httpx.Response, *, language: str, fallback_seconds: float
+) -> MeetingTranscript:
     """Turns Deepgram's utterances into segments, in time order. Each utterance carries its
     channel and (with diarize) its speaker."""
     try:
@@ -153,7 +176,7 @@ def _meeting_transcript(response: httpx.Response, *, fallback_seconds: float) ->
                 end=float(utterance["end"]),
                 channel=int(utterance.get("channel", 0)),
                 speaker=int(utterance.get("speaker", 0)),
-                text=str(utterance["transcript"]).strip(),
+                text=_fixed(str(utterance["transcript"]).strip(), language),
             )
             for utterance in body["results"].get("utterances") or []
         ]

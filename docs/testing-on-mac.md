@@ -163,7 +163,8 @@ without a call, play a video or podcast with people talking.
 | With headphones on: play a video with people talking, and say a few sentences yourself. Menu bar → **Stop Meeting Notes** | The clock disappears. The menu shows "Meeting Notes… (transcribing)" for a while, then "Meeting Notes…". |
 | Menu bar → **Meeting Notes…** | The window opens on the Meetings tab. The meeting is listed with its date, length and `EN`. |
 | Click it (or **Open**) | Your sentences as **You**; the video's people as "Speaker 1", "Speaker 2"…, with times, in paragraphs. Note how well the speakers are told apart. |
-| The same through the Mac's speakers (no headphones) | The video's words appear once, as Speaker N, not a second time as You (echoes are removed). Note any that still show up twice, and any of your own words that are missing. |
+| The same through the Mac's speakers (no headphones) | The video's words appear once, as Speaker N, not a second time as You. Note any that still show up twice, any of your own words that are missing, and any of your lines shown as Speaker N (or the video's as You). |
+| A real Czech call without headphones (the case that went wrong before) | No line appears twice; "ten" is written as a word, never "10". |
 | On headphones, answer the video with a short "Yes." or "Okay." right after someone says it | Your short reply is kept, as You. |
 | Speak with AirPods as the microphone (they take a moment to start) while a video plays | The times of your lines and the others' lines match what happened (lines in the right order). |
 | A real call (Zoom, Meet, Teams) on headphones | The others are Speaker N, you are You. |
@@ -182,6 +183,7 @@ without a call, play a video or podcast with people talking.
 | After a meeting is transcribed, look in its folder | `meta.json` and `transcript.json` only: the recordings (`mic.pcm`, `system.pcm`) are deleted. |
 | Microphone permission off, **Start Meeting Notes** | The window opens on Meetings with "Microphone access is off…". |
 | Czech meeting: switch the language to Čeština first | The menu item says "(Čeština)", and the transcript is in Czech. |
+| Open a meeting transcribed with an older build | It shows as before (You, Speaker N). |
 
 ## 8. What to send back
 

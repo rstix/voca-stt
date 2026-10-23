@@ -27,6 +27,11 @@ const ECHO_WORDS: f64 = 0.8;
 /// Lines this short ("Yes.", "Okay, thanks.") are also natural replies, so they only count as an
 /// echo when the Mac said exactly the same words at the same moment.
 const SHORT_LINE_WORDS: usize = 2;
+/// How finely the Mac's audio is checked for sound, to tell who is "You" (seconds).
+pub const ACTIVITY_SECONDS: f64 = 0.1;
+/// A speaker is "You" if the Mac's audio had sound for less than this share of their speech.
+/// The others in a call come through the Mac, so it has sound for most of theirs.
+const YOU_MAX_MAC_SHARE: f64 = 0.5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -89,8 +94,13 @@ pub struct Meeting {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transcript {
-    /// 1: one microphone for everyone. 2: you (channel 0) and everyone else (channel 1).
+    /// 1: one channel: the microphone, with the Mac's audio mixed in if it had sound.
+    /// 2 (meetings transcribed before Voca mixed them): you (channel 0) and everyone else
+    /// (channel 1).
     pub channels: u8,
+    /// With the Mac's audio mixed in: the speakers who are the person recording.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub you: Vec<u32>,
     pub segments: Vec<Segment>,
 }
 
@@ -126,11 +136,11 @@ pub struct Paragraph {
     pub text: String,
 }
 
-/// Identifies a speaker within a meeting. When the Mac's audio has speech, everything on the
-/// microphone is the person recording ("you"); otherwise the microphone heard everyone, and its
-/// speakers are told apart like any others.
-fn speaker_key(segment: &Segment, two_sided: bool) -> String {
-    if two_sided && segment.channel == 0 {
+/// Identifies a speaker within a meeting: "you" for the person recording (see [`you_speakers`];
+/// in two-channel meetings with speech from the Mac, everyone on the microphone), otherwise the
+/// channel and the speaker's number.
+fn speaker_key(segment: &Segment, two_sided: bool, you: &[u32]) -> String {
+    if segment.channel == 0 && (two_sided || you.contains(&segment.speaker)) {
         "you".to_string()
     } else {
         format!("{}-{}", segment.channel, segment.speaker)
@@ -155,7 +165,33 @@ fn lines(transcript: &Transcript) -> Vec<(&Segment, String)> {
         .segments
         .iter()
         .filter(|segment| !two_sided || segment.channel != 0 || !is_echo(segment, &from_the_mac))
-        .map(|segment| (segment, speaker_key(segment, two_sided)))
+        .map(|segment| (segment, speaker_key(segment, two_sided, &transcript.you)))
+        .collect()
+}
+
+/// Who the person recording is, in a recording with the Mac's audio mixed in: the speakers the
+/// Mac was (mostly) quiet for while they spoke. The others in a call came through the Mac.
+/// `mac_sound` says, for each [`ACTIVITY_SECONDS`], whether the Mac's audio had sound.
+pub fn you_speakers(segments: &[Segment], mac_sound: &[bool]) -> Vec<u32> {
+    // For each speaker: how much of their speech was checked, and how much of it the Mac had sound.
+    let mut checked: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
+    for segment in segments.iter().filter(|segment| segment.channel == 0) {
+        // The blocks the segment touches (less a hair, so 2.0 / 0.1 doesn't round up to 21).
+        let blocks = |seconds: f64| (seconds / ACTIVITY_SECONDS).max(0.0);
+        let from = (blocks(segment.start).floor() as usize).min(mac_sound.len());
+        let to = ((blocks(segment.end) - 1e-6).ceil() as usize).min(mac_sound.len());
+        if from >= to {
+            continue;
+        }
+        let loud = mac_sound[from..to].iter().filter(|&&loud| loud).count();
+        let (total, with_sound) = checked.entry(segment.speaker).or_default();
+        *total += to - from;
+        *with_sound += loud;
+    }
+    checked
+        .into_iter()
+        .filter(|&(_, (total, with_sound))| (with_sound as f64) < total as f64 * YOU_MAX_MAC_SHARE)
+        .map(|(speaker, _)| speaker)
         .collect()
 }
 
@@ -370,6 +406,7 @@ mod tests {
     fn one_microphone() -> Transcript {
         Transcript {
             channels: 1,
+            you: Vec::new(),
             segments: vec![
                 segment(1.0, 0, 1, "Shall we start?"),
                 segment(3.5, 0, 1, " Good. "),
@@ -402,6 +439,7 @@ mod tests {
     fn with_two_channels_the_first_is_you() {
         let transcript = Transcript {
             channels: 2,
+            you: Vec::new(),
             segments: vec![
                 segment(0.0, 1, 3, "Hi, can you hear me?"),
                 segment(2.0, 0, 0, "Yes."),
@@ -421,6 +459,7 @@ mod tests {
         echo.end = 2.4;
         let transcript = Transcript {
             channels: 2,
+            you: Vec::new(),
             segments: vec![
                 segment(0.0, 1, 0, "Can you hear me now?"),
                 echo,
@@ -451,6 +490,7 @@ mod tests {
     fn short_replies_and_mixed_lines_are_kept() {
         let transcript = Transcript {
             channels: 2,
+            you: Vec::new(),
             segments: vec![
                 segment(1.0, 1, 0, "Yes, let's ship it on Friday."),
                 // A reply, not an echo: the same word, but not the same line.
@@ -476,6 +516,7 @@ mod tests {
         // An in-person meeting with one notification sound: two channels, nobody on the second.
         let transcript = Transcript {
             channels: 2,
+            you: Vec::new(),
             segments: vec![segment(0.0, 0, 0, "Morning."), segment(1.0, 0, 1, "Hi!")],
         };
         let names: Vec<String> = speakers(&transcript, &BTreeMap::new())
@@ -483,6 +524,52 @@ mod tests {
             .map(|speaker| speaker.name)
             .collect();
         assert_eq!(names, ["Speaker 1", "Speaker 2"]);
+    }
+
+    #[test]
+    fn you_are_who_spoke_while_the_mac_was_quiet() {
+        // Ten seconds: the Mac has sound from 2 s to 6 s (someone in the call talking).
+        let mac_sound: Vec<bool> = (0..100).map(|block| (20..60).contains(&block)).collect();
+        let mut segments = vec![
+            segment(0.0, 0, 1, "Ahoj, slyšíme se?"),
+            segment(2.0, 0, 0, "Jo, slyšíme."),
+            segment(4.0, 0, 0, "Tak začneme."),
+            segment(6.0, 0, 1, "Super."),
+            // A quick "mhm" while the other person talked doesn't make you someone else.
+            segment(3.0, 0, 1, "Mhm."),
+        ];
+        segments[4].end = 3.5;
+        assert_eq!(you_speakers(&segments, &mac_sound), [1]);
+
+        let transcript = Transcript {
+            channels: 1,
+            you: you_speakers(&segments, &mac_sound),
+            segments,
+        };
+        let names: Vec<String> = speakers(&transcript, &BTreeMap::new())
+            .into_iter()
+            .map(|speaker| speaker.name)
+            .collect();
+        assert_eq!(names, ["You", "Speaker 1"]);
+    }
+
+    #[test]
+    fn without_the_macs_audio_nobody_is_you() {
+        let segments = vec![segment(0.0, 0, 0, "Morning."), segment(2.0, 0, 1, "Hi!")];
+        assert!(you_speakers(&segments, &[]).is_empty());
+        // Speech past the end of the Mac's audio can't be checked either.
+        assert!(you_speakers(&[segment(20.0, 0, 0, "Late.")], &[false; 10]).is_empty());
+    }
+
+    #[test]
+    fn transcripts_from_before_mixing_still_load() {
+        let older: Transcript = serde_json::from_str(
+            r#"{"channels": 2, "segments": [
+                {"start": 0.0, "end": 1.0, "channel": 0, "speaker": 0, "text": "Hi."}]}"#,
+        )
+        .unwrap();
+        assert!(older.you.is_empty());
+        assert_eq!(speakers(&older, &BTreeMap::new())[0].name, "Speaker 1");
     }
 
     #[test]
@@ -501,6 +588,7 @@ mod tests {
     fn with_one_microphone_nothing_counts_as_an_echo() {
         let transcript = Transcript {
             channels: 1,
+            you: Vec::new(),
             segments: vec![segment(0.0, 0, 0, "Hello."), segment(0.5, 0, 1, "Hello.")],
         };
         assert_eq!(paragraphs(&transcript).len(), 2);
@@ -527,6 +615,7 @@ mod tests {
     fn long_monologues_are_split_every_minute() {
         let transcript = Transcript {
             channels: 1,
+            you: Vec::new(),
             segments: (0..5)
                 .map(|i| segment(f64::from(i) * 25.0, 0, 0, "More."))
                 .collect(),

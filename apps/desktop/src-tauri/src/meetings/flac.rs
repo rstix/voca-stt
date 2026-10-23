@@ -1,11 +1,16 @@
 //! Packs a meeting recording for upload as FLAC: lossless, and about half the size of the raw
 //! audio. The recording is read from disk and encoded a block at a time, so even a four-hour
 //! meeting never has to fit in memory.
+//!
+//! The Mac's audio is mixed into the microphone's, so the speech service hears each thing said
+//! once. (Sent as two channels, the others were transcribed twice without headphones: once from
+//! the Mac, and once from the microphone hearing the Mac's speakers.) Who is "You" is worked out
+//! afterwards from when the Mac's audio had sound (see `model::you_speakers`).
 
 use std::{
     fs::File,
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use flacenc::{
@@ -15,6 +20,7 @@ use flacenc::{
     source::{Context, Fill, FrameBuf},
 };
 
+use super::model::ACTIVITY_SECONDS;
 use crate::wav;
 
 /// Samples per channel in each FLAC frame (flacenc's default).
@@ -23,25 +29,36 @@ const BLOCK_SIZE: usize = 4096;
 #[derive(Debug, PartialEq)]
 pub struct Encoded {
     pub seconds: f64,
-    /// Loudest sample in dBFS (0 = full scale). Silence reports -96.
+    /// The microphone's loudest sample in dBFS (0 = full scale). Silence reports -96.
     pub peak_dbfs: f32,
+    /// For each tenth of a second ([`ACTIVITY_SECONDS`]), whether the Mac's audio had sound.
+    /// Empty without the Mac's audio.
+    pub mac_sound: Vec<bool>,
 }
 
-/// Encodes `inputs` (16 kHz 16-bit PCM files, one per channel) into the FLAC file `output`.
-/// A channel shorter than the others is padded with silence.
-pub fn encode(inputs: &[PathBuf], output: &Path) -> Result<Encoded, String> {
-    encode_files(inputs, output).map_err(|err| format!("Couldn't prepare the recording: {err}"))
+/// Encodes the microphone's recording `mic` (16 kHz 16-bit PCM) into the FLAC file `output`, as
+/// one channel, with the Mac's audio `mac` mixed in if given. The shorter one is padded with
+/// silence.
+pub fn encode(mic: &Path, mac: Option<&Path>, output: &Path) -> Result<Encoded, String> {
+    encode_files(mic, mac, output).map_err(|err| format!("Couldn't prepare the recording: {err}"))
 }
 
-fn encode_files(inputs: &[PathBuf], output: &Path) -> io::Result<Encoded> {
-    let channels = inputs.len();
-    let mut readers = Vec::with_capacity(channels);
-    let mut total = 0;
-    for path in inputs {
+fn encode_files(mic: &Path, mac: Option<&Path>, output: &Path) -> io::Result<Encoded> {
+    let channels = 1;
+    let open = |path: &Path| -> io::Result<(BufReader<File>, usize)> {
         let file = File::open(path)?;
-        total = total.max(file.metadata()?.len() as usize / 2);
-        readers.push(BufReader::new(file));
-    }
+        let samples = file.metadata()?.len() as usize / 2;
+        Ok((BufReader::new(file), samples))
+    };
+    let (mut mic_reader, mut total) = open(mic)?;
+    let mut mac_reader = match mac {
+        Some(path) => {
+            let (reader, samples) = open(path)?;
+            total = total.max(samples);
+            Some(reader)
+        }
+        None => None,
+    };
     if total == 0 {
         return Err(io::Error::other("the recording is empty"));
     }
@@ -56,23 +73,32 @@ fn encode_files(inputs: &[PathBuf], output: &Path) -> io::Result<Encoded> {
 
     let mut frame = FrameBuf::with_size(channels, BLOCK_SIZE).map_err(invalid)?;
     let mut context = Context::new(16, channels);
-    let mut block = vec![0_u8; BLOCK_SIZE * 2];
-    let mut interleaved = vec![0_u8; BLOCK_SIZE * 2 * channels];
+    let mut mic_block = vec![0_u8; BLOCK_SIZE * 2];
+    let mut mac_block = vec![0_u8; BLOCK_SIZE * 2];
+    let mut mixed = vec![0_u8; BLOCK_SIZE * 2];
     let mut peak = 0_u16;
+    let mut mac_sound = SoundMeter::default();
     let mut done = 0;
     while done < total {
         let count = BLOCK_SIZE.min(total - done);
-        for (channel, reader) in readers.iter_mut().enumerate() {
-            let bytes = &mut block[..count * 2];
-            read_or_silence(reader, bytes)?;
-            for (i, sample) in bytes.as_chunks::<2>().0.iter().enumerate() {
-                peak = peak.max(i16::from_le_bytes(*sample).unsigned_abs());
-                let at = (i * channels + channel) * 2;
-                interleaved[at..at + 2].copy_from_slice(sample);
+        read_or_silence(&mut mic_reader, &mut mic_block[..count * 2])?;
+        if let Some(reader) = &mut mac_reader {
+            read_or_silence(reader, &mut mac_block[..count * 2])?;
+        }
+        let mic_samples = mic_block[..count * 2].as_chunks::<2>().0;
+        let mac_samples = mac_block[..count * 2].as_chunks::<2>().0;
+        for (i, (mic_sample, mac_sample)) in mic_samples.iter().zip(mac_samples).enumerate() {
+            let mut sample = i16::from_le_bytes(*mic_sample);
+            peak = peak.max(sample.unsigned_abs());
+            if mac_reader.is_some() {
+                let mac_sample = i16::from_le_bytes(*mac_sample);
+                mac_sound.add(mac_sample);
+                sample = sample.saturating_add(mac_sample);
             }
+            mixed[i * 2..i * 2 + 2].copy_from_slice(&sample.to_le_bytes());
         }
         (&mut frame, &mut context)
-            .fill_le_bytes(&interleaved[..count * channels * 2], 2)
+            .fill_le_bytes(&mixed[..count * 2], 2)
             .map_err(invalid)?;
         let number = context.current_frame_number().unwrap_or_default();
         let encoded =
@@ -98,16 +124,51 @@ fn encode_files(inputs: &[PathBuf], output: &Path) -> io::Result<Encoded> {
     Ok(Encoded {
         seconds: total as f64 / f64::from(wav::UPLOAD_RATE),
         peak_dbfs: wav::dbfs(f32::from(peak) / f32::from(i16::MAX)),
+        mac_sound: mac_sound.finish(),
     })
 }
 
-/// Louder than this counts as sound for [`has_sound`]: quiet speech is well above it.
+/// Louder than this counts as sound: quiet speech is well above it.
 const SOUND_DBFS: f32 = -45.0;
+
+/// [`SOUND_DBFS`] as a 16-bit sample value.
+fn sound_threshold() -> u16 {
+    (10_f32.powf(SOUND_DBFS / 20.0) * f32::from(i16::MAX)) as u16
+}
+
+/// Notes, for each tenth of a second, whether any sample was louder than [`SOUND_DBFS`].
+#[derive(Default)]
+struct SoundMeter {
+    loud: bool,
+    count: usize,
+    blocks: Vec<bool>,
+}
+
+impl SoundMeter {
+    const SAMPLES: usize = (ACTIVITY_SECONDS * wav::UPLOAD_RATE as f64) as usize;
+
+    fn add(&mut self, sample: i16) {
+        self.loud |= sample.unsigned_abs() >= sound_threshold();
+        self.count += 1;
+        if self.count == Self::SAMPLES {
+            self.blocks.push(self.loud);
+            self.loud = false;
+            self.count = 0;
+        }
+    }
+
+    fn finish(mut self) -> Vec<bool> {
+        if self.count > 0 {
+            self.blocks.push(self.loud);
+        }
+        self.blocks
+    }
+}
 
 /// Whether a 16-bit PCM file has at least `seconds` of sound in it (samples louder than
 /// [`SOUND_DBFS`], at 16 kHz). Stops reading as soon as it has found that much.
 pub fn has_sound(path: &Path, seconds: f64) -> Result<bool, String> {
-    let threshold = (10_f32.powf(SOUND_DBFS / 20.0) * f32::from(i16::MAX)) as u16;
+    let threshold = sound_threshold();
     let needed = (seconds * f64::from(wav::UPLOAD_RATE)) as u64;
     let read = || -> io::Result<bool> {
         let mut reader = BufReader::new(File::open(path)?);
@@ -170,7 +231,7 @@ fn invalid(err: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, path::PathBuf};
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir()
@@ -206,8 +267,9 @@ mod tests {
         write_pcm(&mic, tone(16_000 * 3 + 123, 8_000.0));
         let output = dir.join("upload.flac");
 
-        let encoded = encode(std::slice::from_ref(&mic), &output).unwrap();
+        let encoded = encode(&mic, None, &output).unwrap();
         assert!((encoded.seconds - 3.0077).abs() < 0.001);
+        assert!(encoded.mac_sound.is_empty());
         assert!(
             (encoded.peak_dbfs - -12.27).abs() < 0.05,
             "{}",
@@ -220,19 +282,31 @@ mod tests {
     }
 
     #[test]
-    fn pads_the_shorter_channel() {
-        let dir = temp_dir("stereo");
+    fn mixes_the_macs_audio_into_one_channel() {
+        let dir = temp_dir("mixed");
         let (mic, system) = (dir.join("mic.pcm"), dir.join("system.pcm"));
+        // One second of you, then the Mac: half a second quiet, a second of someone talking,
+        // and a second of silence. The longer of the two sets the length.
         write_pcm(&mic, tone(16_000, 3_000.0));
-        write_pcm(&system, tone(40_000, 3_000.0));
+        write_pcm(
+            &system,
+            std::iter::repeat_n(0, 8_000)
+                .chain(tone(16_000, 3_000.0))
+                .chain(std::iter::repeat_n(0, 16_000)),
+        );
         let output = dir.join("upload.flac");
 
-        let encoded = encode(&[mic, system], &output).unwrap();
+        let encoded = encode(&mic, Some(&system), &output).unwrap();
         assert_eq!(encoded.seconds, 2.5);
         assert_eq!(
             stream_info(&fs::read(&output).unwrap()),
-            (16_000, 2, 40_000)
+            (16_000, 1, 40_000)
         );
+        let expected: Vec<bool> = [(5, false), (10, true), (10, false)]
+            .into_iter()
+            .flat_map(|(count, loud)| std::iter::repeat_n(loud, count))
+            .collect();
+        assert_eq!(encoded.mac_sound, expected);
     }
 
     #[test]
@@ -286,10 +360,15 @@ mod tests {
         let dir = temp_dir("silence");
         let mic = dir.join("mic.pcm");
         write_pcm(&mic, std::iter::repeat_n(0, 5_000));
-        let encoded = encode(std::slice::from_ref(&mic), &dir.join("upload.flac")).unwrap();
+        let encoded = encode(&mic, None, &dir.join("upload.flac")).unwrap();
+        assert_eq!(encoded.peak_dbfs, -96.0);
+        // A silent microphone is still silent with the Mac's audio mixed in.
+        let system = dir.join("system.pcm");
+        write_pcm(&system, tone(5_000, 8_000.0));
+        let encoded = encode(&mic, Some(&system), &dir.join("upload.flac")).unwrap();
         assert_eq!(encoded.peak_dbfs, -96.0);
 
         fs::write(&mic, b"").unwrap();
-        assert!(encode(&[mic], &dir.join("upload.flac")).is_err());
+        assert!(encode(&mic, None, &dir.join("upload.flac")).is_err());
     }
 }
