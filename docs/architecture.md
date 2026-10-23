@@ -108,10 +108,11 @@ can run at once).
 - Problems with the Mac's audio never stop the meeting: if it can't start, stops working or can't
   be written, the microphone goes on, and the meeting gets a note saying what happened and when.
 - Stopping sends the meeting to be transcribed in the background: `flac.rs` packs the recording
-  into FLAC a block at a time (`flacenc`, pure Rust; about half the size, lossless), the
-  microphone as channel 0 and the Mac's audio as channel 1. The Mac's channel is only sent if it
+  into FLAC a block at a time (`flacenc`, pure Rust; about half the size, lossless), as one
+  channel: the microphone with the Mac's audio mixed in. The Mac's audio is only mixed in if it
   has at least 3 seconds of sound (one notification sound isn't a call); otherwise, or if it
-  can't be read, the microphone goes alone, with a note on the meeting. Then
+  can't be read, the microphone goes alone, with a note on the meeting. While packing, it notes
+  for each tenth of a second whether the Mac's audio had sound (for "You", below). Then
   `transcribe::transcribe_meeting` uploads it to `/v1/meetings`. The transcript is saved as
   `transcript.json` and the recording is deleted.
 - A meeting's status (`model.rs`): recording → transcribing → done, or failed (the recording is
@@ -119,16 +120,14 @@ can run at once).
   interrupted, one found "transcribing" becomes failed; both can be transcribed.
 - One meeting records at a time. Recordings under 2 seconds are thrown away, and recording stops
   at 4 hours (the server's limit). The menu bar shows the elapsed time.
-- Speakers: "Speaker N", numbered in the order they first spoke. When the Mac's channel has
-  speech, everything on the microphone is "You"; without it (an in-person meeting), the
-  microphone's speakers are numbered like everyone else. Names given to speakers are stored per
-  meeting.
-- Echoes: without headphones the microphone also hears the others, so their words come back on
-  channel 0. When showing or copying a transcript, a microphone line is left out if at least 80%
-  of its words were heard from the Mac within half a second; a line of one or two words ("Yes.")
-  only if the Mac said exactly the same at the same moment, because it is also a natural reply.
-  Hiding something the person said would be worse than showing an echo twice. `transcript.json`
-  keeps everything.
+- Speakers: "Speaker N", numbered in the order they first spoke. With the Mac's audio mixed in,
+  a speaker is "You" if the Mac's audio had sound for less than half of their speech
+  (`model::you_speakers`): the others in a call come through the Mac, the person recording
+  doesn't. The result is saved in `transcript.json` (`you`). Without the Mac's audio (an
+  in-person meeting), everyone is numbered. Names given to speakers are stored per meeting.
+- Meetings transcribed before the mixing (`channels: 2` in `transcript.json`) are shown as before:
+  everything on channel 0 is "You", and microphone lines that repeat what the Mac said within half
+  a second (80% of the words, or exactly the same for one or two words) are left out as echoes.
 - Every change to a meeting's files happens under one lock (`Meetings::changes`), which is never
   held while waiting for the main thread.
 
@@ -177,4 +176,5 @@ dictated text.
 | 26 | Meeting notes are transcribed after the meeting, from two channels, with Deepgram telling speakers apart | The owner wanted a transcript with speakers, not live text. Recording the microphone and the computer's audio as separate channels makes "you" certain; Deepgram's `diarize` numbers the others. The server endpoint (`/v1/meetings`) takes FLAC or WAV up to 4 hours, has its own daily allowance, and checks the length a FLAC file states against its frames (each frame header says how many samples it holds), so a header can't under-report a recording to get past the daily allowance or the 4-hour cap. Usage is then settled with the length Deepgram measured. |
 | 27 | A second global shortcut switches between two chosen languages, and the menu bar shows the current one | The owner dictates in English and Czech and wanted to switch without the menu. It's registered with the same plugin as the dictation shortcut; the handler only reads an atomic and switches on another thread (settings changes must not run on the main thread). Showing `EN`/`CS` next to the icon makes the current language visible before dictating. |
 | 28 | Meeting audio is written to disk while recording, and deleted once transcribed | A meeting can last hours: kept in memory, it would use gigabytes and be lost in a crash. The owner agreed to meeting audio on disk. It stays in the app's data folder (readable only by the user) until the transcript is saved, so a failed upload can be sent again, and is then deleted. Uploads are FLAC: about 1 MB a minute for one channel, half of the raw size, and Deepgram takes it as is. |
-| 29 | The Mac's own audio comes from a Core Audio process tap on all apps, recorded through a private aggregate device with cpal | Records the others in a call even on headphones, without a virtual audio driver to install. cpal can record an output device itself, but only when that device has no microphone; with a USB headset or AirPods it would record their microphone instead. A global tap works whatever the audio plays through, and cpal records it by the aggregate device's UID, so all capture code is shared with the microphone. macOS asks once (System Audio Recording); refused, it delivers silence, which the meeting notes detect and explain. The microphone starts first and the Mac's audio joins on its own thread, so the permission prompt never delays or fails a meeting. Echoes of the others on the microphone are removed by matching words, not by echo cancellation, so nothing changes in what is recorded. |
+| 29 | The Mac's own audio comes from a Core Audio process tap on all apps, recorded through a private aggregate device with cpal | Records the others in a call even on headphones, without a virtual audio driver to install. cpal can record an output device itself, but only when that device has no microphone; with a USB headset or AirPods it would record their microphone instead. A global tap works whatever the audio plays through, and cpal records it by the aggregate device's UID, so all capture code is shared with the microphone. macOS asks once (System Audio Recording); refused, it delivers silence, which the meeting notes detect and explain. The microphone starts first and the Mac's audio joins on its own thread, so the permission prompt never delays or fails a meeting. Echoes of the others on the microphone are removed by matching words, not by echo cancellation, so nothing changes in what is recorded (superseded by 32). |
+| 32 | Meetings are sent as one channel, the Mac's audio mixed into the microphone's; "You" is whoever spoke while the Mac was quiet | Sent as two channels, Deepgram transcribed the others twice without headphones: from the Mac, and from the microphone hearing the Mac's speakers. Removing those echoes by matching words failed on a real Czech meeting: the two copies were transcribed differently (colloquial vs standard forms, "fungujou"/"fungují") and often ran together with the person's own words in one line. Mixed, each thing said is heard once (the echo is a faint, slightly late copy, like a room's reverb), and diarization tells everyone apart. "You" comes from the audio instead: while packing, `flac.rs` notes when the Mac's audio had sound; a speaker the Mac was quiet for during most of their speech is the person recording. It also halves Deepgram's cost (it bills per channel). Speech over each other is transcribed less well than on separate channels; that is rare and was already the weak spot. |

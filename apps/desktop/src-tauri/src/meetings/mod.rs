@@ -407,27 +407,33 @@ fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<(usize, Option<S
     let meeting = meetings.store.load(id).ok_or(GONE)?;
     let (inputs, note) = channels(&meetings.store, id);
     let upload = meetings.store.upload_path(id);
-    let result = flac::encode(&inputs, &upload).and_then(|encoded| {
-        if encoded.peak_dbfs < transcribe::SILENCE_DBFS {
-            return Err(
-                "No sound from the mic during the meeting. Check Voca's microphone \
+    let result = flac::encode(&inputs[0], inputs.get(1).map(PathBuf::as_path), &upload).and_then(
+        |encoded| {
+            if encoded.peak_dbfs < transcribe::SILENCE_DBFS {
+                return Err(
+                    "No sound from the mic during the meeting. Check Voca's microphone \
                         permission and the input volume."
-                    .to_string(),
-            );
-        }
-        let server = app_state::server(app);
-        transcribe::transcribe_meeting(&upload, meeting.language, &server)
-    });
+                        .to_string(),
+                );
+            }
+            let server = app_state::server(app);
+            let segments = transcribe::transcribe_meeting(&upload, meeting.language, &server)?;
+            Ok((segments, encoded.mac_sound))
+        },
+    );
     meetings.store.delete_upload(id);
+    let (segments, mac_sound) = result?;
     let transcript = model::Transcript {
-        channels: inputs.len() as u8,
-        segments: result?,
+        channels: 1,
+        you: model::you_speakers(&segments, &mac_sound),
+        segments,
     };
     meetings.store.save_transcript(id, &transcript)?;
     Ok((transcript.segments.len(), note))
 }
 
-/// The recordings to send: the microphone, and the Mac's audio if it has sound for a few seconds.
+/// The recordings to send (mixed into one): the microphone, and the Mac's audio if it has sound
+/// for a few seconds.
 /// A (nearly) silent Mac channel would only cost money; it usually means macOS didn't allow
 /// recording it, or nothing was playing. If it can't be read, the microphone is sent alone.
 fn channels(store: &Store, id: MeetingId) -> (Vec<PathBuf>, Option<String>) {
