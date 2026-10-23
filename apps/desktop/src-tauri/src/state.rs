@@ -120,6 +120,11 @@ pub enum Event {
     },
     /// Send the last failed recording again ("Retry Last Dictation" in the menu).
     RetryRequested,
+    /// The dictation language was changed (the language shortcut, Fn + the key under Esc, the
+    /// menu). A recording in progress is transcribed in the new language.
+    LanguageChanged {
+        language: Language,
+    },
     InsertFinished {
         session: SessionId,
         result: Result<Outcome, String>,
@@ -143,6 +148,7 @@ impl Event {
             Event::TranscriptReady { .. } => "TranscriptReady",
             Event::TranscriptFailed { .. } => "TranscriptFailed",
             Event::RetryRequested => "RetryRequested",
+            Event::LanguageChanged { .. } => "LanguageChanged",
             Event::InsertFinished { .. } => "InsertFinished",
             Event::DisplayElapsed { .. } => "DisplayElapsed",
         }
@@ -434,6 +440,22 @@ impl Machine {
                 State::Finished { session, .. } | State::Error { session, .. },
                 Event::DisplayElapsed { session: elapsed },
             ) if elapsed == session => (State::Idle, vec![]),
+
+            (
+                State::Recording {
+                    session,
+                    started_at,
+                    ..
+                },
+                Event::LanguageChanged { language },
+            ) => (
+                State::Recording {
+                    session,
+                    language,
+                    started_at,
+                },
+                vec![],
+            ),
 
             // Anything else is a duplicate or stale event (key repeat, a press while busy, a late
             // result from an abandoned session, ...) and is ignored.
@@ -1027,6 +1049,62 @@ mod tests {
                 delay: NOTICE_DISPLAY
             }]
         );
+    }
+
+    #[test]
+    fn a_language_change_while_recording_applies_to_that_recording() {
+        let t0 = Instant::now();
+        let mut machine = recording(t0);
+        let effects = machine.handle(Event::LanguageChanged {
+            language: Language::Cs,
+        });
+        assert!(effects.is_empty());
+        assert_eq!(
+            StateView::from(machine.state()),
+            StateView::Recording {
+                language: Language::Cs
+            }
+        );
+        machine.handle(Event::ShortcutReleased {
+            session: None,
+            at: t0 + Duration::from_secs(2),
+        });
+        let effects = machine.handle(Event::AudioCaptured {
+            session: 1,
+            clip: clip(),
+        });
+        assert_eq!(
+            effects,
+            vec![Effect::Transcribe {
+                session: 1,
+                language: Language::Cs,
+                clip: clip(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_language_change_after_recording_is_for_the_next_dictation() {
+        let t0 = Instant::now();
+        let mut machine = finalizing(t0);
+        machine.handle(Event::LanguageChanged {
+            language: Language::Cs,
+        });
+        assert_eq!(
+            machine.state(),
+            &State::Finalizing {
+                session: 1,
+                language: EN
+            }
+        );
+        let mut idle = Machine::default();
+        assert!(
+            idle.handle(Event::LanguageChanged {
+                language: Language::Cs
+            })
+            .is_empty()
+        );
+        assert_eq!(idle.state(), &State::Idle);
     }
 
     #[test]

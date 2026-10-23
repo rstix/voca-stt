@@ -23,6 +23,8 @@ export interface Settings {
   languagePair: [Language, Language];
   /** Accelerator that switches between `languagePair`; empty for none. */
   languageShortcut: string;
+  /** Mute the Mac's sound while a dictation is recorded. */
+  muteWhileDictating: boolean;
 }
 
 /** Who an access token belongs to, from the server's /v1/me. */

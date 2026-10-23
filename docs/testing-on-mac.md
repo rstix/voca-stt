@@ -106,9 +106,17 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | System Settings → Keyboard → "Press 🌐 key to" → Do Nothing. Then Settings → Shortcut → **Use Fn** | The field shows "Fn (🌐)". Hold Fn, speak, release: the text is pasted, as with ⌃⌥Space. ⌃⌥Space no longer dictates. |
 | With Fn chosen: Fn+⌫ (forward delete) or Fn+← in a text field | Works as usual; no dictation starts (a brief pill may flash). |
 | With Fn chosen: hold Fn for a few seconds of dictation and accidentally press a key | The dictation still completes. |
+| With Fn chosen: hold Fn, start speaking English, press the key under Esc (` or §) while still holding Fn, keep speaking Czech, release | The pill switches from `EN` to `CS` and the menu bar too; the text comes out in Czech. No ` or § is typed into the app. |
+| With Fn chosen: Fn + the key under Esc, without speaking | The language switches; nothing is typed and nothing is pasted. Press it again: back. |
+| The key under Esc without Fn | Types ` (or §) as usual. |
 | With Fn chosen, Accessibility turned off, relaunch Voca | A readable error asks for Accessibility; Fn does nothing until it's allowed and Fn is chosen again. |
 | Click the shortcut field and press ⌃⌥Space again | Back to the key combination; Fn no longer dictates. |
 | Hold the shortcut, then release ⌃ and ⌥ before Space | Recording stops within about 0.3 s (stuck-key watchdog). |
+| Play music or a YouTube video, then dictate a sentence | The sound goes quiet about 0.3 s after you press the shortcut and comes back as soon as you release. The menu bar's sound icon shows muted meanwhile. |
+| Same, with the Mac already muted | Stays muted after the dictation. |
+| Same, while meeting notes are recording | Nothing is muted. |
+| Settings → turn "Mute other sounds" off, dictate with music playing | The music keeps playing. |
+| Quick tap of the shortcut with music playing | The music doesn't stop. |
 | Use AirPods or another Bluetooth mic | Note whether the first words are cut off (the Bluetooth mic takes time to start). |
 | Quit from the menu bar | The app exits. |
 

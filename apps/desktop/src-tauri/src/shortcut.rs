@@ -438,6 +438,30 @@ pub fn on_fn_input(app: &AppHandle, input: KeyInput) {
     }
 }
 
+/// Whether holding Fn is the dictation shortcut right now (for the keyboard tap in
+/// `macos::fn_key`, which decides whether the key under Esc belongs to Voca).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn fn_listening(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .is_some_and(|state| state.shortcut.fn_listening())
+}
+
+/// Fn + the key under Esc: switch to the other language of the pair, also for the dictation
+/// being recorded. Called on the main thread or the keyboard tap's, so it takes no locks: the
+/// switch runs on its own thread (settings changes must not run on the main thread).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn on_language_key(app: &AppHandle) {
+    if !fn_listening(app) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(err) = crate::app_state::switch_language(&app) {
+            log::warn!("Couldn't switch language: {err}");
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
