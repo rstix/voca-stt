@@ -62,6 +62,8 @@ pub struct Settings {
     pub language_pair: [Language; 2],
     /// A shortcut that switches between `language_pair`, e.g. `Control+Alt+KeyL`. Empty: none.
     pub language_shortcut: String,
+    /// Mute the Mac's sound while the dictation shortcut is held.
+    pub mute_while_dictating: bool,
 }
 
 /// The server started with `uv run voca-api` on this Mac.
@@ -79,6 +81,7 @@ impl Default for Settings {
             setup_complete: false,
             language_pair: [Language::En, Language::Cs],
             language_shortcut: String::new(),
+            mute_while_dictating: true,
         }
     }
 }
@@ -131,6 +134,7 @@ pub struct SettingsPatch {
     pub setup_complete: Option<bool>,
     pub language_pair: Option<[Language; 2]>,
     pub language_shortcut: Option<String>,
+    pub mute_while_dictating: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -170,6 +174,9 @@ impl SettingsPatch {
             language_shortcut: self
                 .language_shortcut
                 .unwrap_or_else(|| settings.language_shortcut.clone()),
+            mute_while_dictating: self
+                .mute_while_dictating
+                .unwrap_or(settings.mute_while_dictating),
         }
     }
 }
@@ -236,6 +243,11 @@ mod tests {
         assert_eq!(settings.language, Language::Cs);
         assert_eq!(settings.shortcut, shortcut::DEFAULT);
         assert!(settings.auto_paste);
+        // Settings saved before muting existed get it on.
+        assert!(settings.mute_while_dictating);
+        let off: SettingsPatch =
+            serde_json::from_str(r#"{ "muteWhileDictating": false }"#).unwrap();
+        assert!(!off.apply_to(&settings).mute_while_dictating);
     }
 
     #[test]

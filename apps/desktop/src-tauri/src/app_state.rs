@@ -25,7 +25,7 @@ use crate::{
     invite,
     settings::{Language, Settings, SettingsPatch},
     shortcut::{self, ActiveShortcut},
-    state::StateView,
+    state::{Event, StateView},
     storage, transcribe, tray,
 };
 
@@ -122,6 +122,12 @@ pub fn update_settings(app: &AppHandle, patch: SettingsPatch) -> Result<Settings
     // Store the new settings before clearing history, so a dictation finishing right now
     // already sees "keep history" off (see `remember`).
     *state.settings.lock().unwrap() = new.clone();
+    if new.language != old.language {
+        // A dictation being recorded right now switches too.
+        state.controller.send(Event::LanguageChanged {
+            language: new.language,
+        });
+    }
     if old.keep_history && !new.keep_history {
         clear_history(app);
     }
@@ -156,6 +162,15 @@ pub fn switch_language(app: &AppHandle) -> Result<Language, String> {
 
 pub fn language(app: &AppHandle) -> Language {
     app.state::<AppState>().settings.lock().unwrap().language
+}
+
+/// Whether to mute the Mac's sound while dictating.
+pub fn mute_while_dictating(app: &AppHandle) -> bool {
+    app.state::<AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .mute_while_dictating
 }
 
 /// Where to send recordings: the configured server and the stored access token.
