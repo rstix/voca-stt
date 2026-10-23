@@ -53,7 +53,9 @@ it.
 ## Logs
 
 `~/Library/Logs/com.vocastt.desktop/` (Settings → "Open logs"). They record state changes and
-errors, never dictated text.
+errors, never dictated text: each shortcut press ("Shortcut pressed", and "…: ignored" with the
+reason if it did nothing), the Mac going to sleep and waking up, and crashes with the place in the
+code. Up to 1 MB per file, and the last three files are kept.
 
 ## CI
 

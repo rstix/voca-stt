@@ -5,5 +5,6 @@ pub mod fn_key;
 pub mod keyboard;
 pub mod pasteboard;
 pub mod permissions;
+pub mod power;
 pub mod system_audio;
 pub mod window;

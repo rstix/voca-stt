@@ -55,6 +55,11 @@
 | audio          | owns the CoreAudio stream (it can't move between threads)         |
 | short-lived    | transcription and insertion, so the controller never blocks on them |
 
+The controller never waits without a limit: stopping the microphone gives up after 5 seconds
+(macOS's audio system can hang after the Mac wakes up), recordings nobody needs are stopped on
+another thread, and a crash while handling an event starts it over at idle instead of ending the
+thread.
+
 Deadlock rule: never hold an `AppState` lock while calling a Tauri API that waits for the main
 thread (menu, tray, shortcut registration). The exception is `settings_update`, which keeps
 settings changes from overwriting each other; it is never taken on the main thread. UI work
@@ -143,7 +148,8 @@ All files live in `~/Library/Application Support/com.vocastt.desktop/`:
   the recording (`mic.pcm`, `system.pcm`) until the meeting is transcribed.
 
 Logs are in `~/Library/Logs/com.vocastt.desktop/`. They contain phases and errors, never
-dictated text.
+dictated text. Shortcut presses, sleep and wake, and crashes (thread and place in the code) are
+logged too, so a shortcut that "stopped working" can be traced.
 
 ## Decisions
 
@@ -178,3 +184,4 @@ dictated text.
 | 27 | A second global shortcut switches between two chosen languages, and the menu bar shows the current one | The owner dictates in English and Czech and wanted to switch without the menu. It's registered with the same plugin as the dictation shortcut; the handler only reads an atomic and switches on another thread (settings changes must not run on the main thread). Showing `EN`/`CS` next to the icon makes the current language visible before dictating. |
 | 28 | Meeting audio is written to disk while recording, and deleted once transcribed | A meeting can last hours: kept in memory, it would use gigabytes and be lost in a crash. The owner agreed to meeting audio on disk. It stays in the app's data folder (readable only by the user) until the transcript is saved, so a failed upload can be sent again, and is then deleted. Uploads are FLAC: about 1 MB a minute for one channel, half of the raw size, and Deepgram takes it as is. |
 | 29 | The Mac's own audio comes from a Core Audio process tap on all apps, recorded through a private aggregate device with cpal | Records the others in a call even on headphones, without a virtual audio driver to install. cpal can record an output device itself, but only when that device has no microphone; with a USB headset or AirPods it would record their microphone instead. A global tap works whatever the audio plays through, and cpal records it by the aggregate device's UID, so all capture code is shared with the microphone. macOS asks once (System Audio Recording); refused, it delivers silence, which the meeting notes detect and explain. The microphone starts first and the Mac's audio joins on its own thread, so the permission prompt never delays or fails a meeting. Echoes of the others on the microphone are removed by matching words, not by echo cancellation, so nothing changes in what is recorded. |
+| 33 | The dictation controller never waits without a limit, and survives a crash | The owner found the shortcut (Fn or another) doing nothing after the Mac had slept, while it kept working in Wispr Flow. Both shortcuts end up at the controller thread, and it waited for the microphone to stop with no limit (`Recorder::stop` joined the audio thread): if Core Audio hangs, every later press queues up behind it. Stopping now gives up after 5 s with a readable error, unneeded recordings are stopped on another thread, and a panic while handling an event sends the controller back to idle (session numbers keep counting, so late events are ignored). Presses, ignored presses, sleep/wake and crashes are logged, since the cause isn't confirmed yet. |
