@@ -17,7 +17,7 @@ import { Setup } from "./Setup";
 import { permissionsDone } from "./setupProgress";
 import { ShortcutField } from "./ShortcutField";
 import { TranscriptionSettings } from "./TranscriptionSettings";
-import { formatAccelerator, shortcutDescription } from "./shortcut";
+import { FN, formatAccelerator, shortcutDescription } from "./shortcut";
 import {
   LANGUAGES,
   type HistoryEntry,
@@ -233,7 +233,14 @@ function SettingsPage({
             allowFn={isMac}
           />
         </Row>
-        <Row label="Language" description="Also switchable from the menu bar.">
+        <Row
+          label="Language"
+          description={
+            settings.shortcut === FN
+              ? "Also switchable from the menu bar, or by pressing the key under Esc while holding Fn (also during a dictation)."
+              : "Also switchable from the menu bar."
+          }
+        >
           <LanguageSelect
             value={settings.language}
             onChange={(language) => void save({ language })}
@@ -273,6 +280,15 @@ function SettingsPage({
               Remove
             </button>
           )}
+        </Row>
+        <Row
+          label="Mute other sounds"
+          description="Mutes music and videos while you dictate, and turns the sound back on when you let go. Not during meeting notes."
+        >
+          <Toggle
+            checked={settings.muteWhileDictating}
+            onChange={(muteWhileDictating) => void save({ muteWhileDictating })}
+          />
         </Row>
       </Section>
 
