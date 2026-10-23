@@ -133,7 +133,19 @@ pub async fn start_meeting(app: AppHandle) -> Result<(), String> {
     blocking(move || meetings::start(&app).map(|_| ())).await
 }
 
-/// Stops the meeting being recorded and sends it to be transcribed.
+/// Pauses the meeting being recorded (the microphone goes off until it's resumed).
+#[tauri::command]
+pub async fn pause_meeting(app: AppHandle) -> Result<(), String> {
+    blocking(move || meetings::pause(&app)).await
+}
+
+/// Resumes a paused meeting. Answers once the microphone is on again.
+#[tauri::command]
+pub async fn resume_meeting(app: AppHandle) -> Result<(), String> {
+    blocking(move || meetings::resume(&app)).await
+}
+
+/// Stops the meeting being recorded. It waits to be transcribed (or deleted).
 #[tauri::command]
 pub async fn stop_meeting(app: AppHandle) -> Result<(), String> {
     blocking(move || {
@@ -148,10 +160,10 @@ pub async fn get_meeting(app: AppHandle, id: MeetingId) -> Result<Detail, String
     blocking(move || meetings::detail(&app, id)).await
 }
 
-/// Sends a meeting whose transcription failed (or was interrupted) again.
+/// Sends a recorded meeting to be transcribed (also again, after a failure).
 #[tauri::command]
 pub async fn transcribe_meeting(app: AppHandle, id: MeetingId) -> Result<(), String> {
-    blocking(move || meetings::transcribe_again(&app, id)).await
+    blocking(move || meetings::transcribe(&app, id)).await
 }
 
 #[tauri::command]

@@ -13,6 +13,7 @@ import {
 } from "./meetingFormat";
 import type {
   Language,
+  LiveMeeting,
   Meeting,
   MeetingDetail,
   MeetingList,
@@ -26,17 +27,23 @@ interface Props {
 
 export function Meetings({ language, onLanguageChange }: Props) {
   const [list, setList] = useState<MeetingList | null>(null);
+  // When the list arrived: the recording's clock runs on from there.
+  const [listAt, setListAt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
 
+  const show = (next: MeetingList) => {
+    setList(next);
+    setListAt(Date.now());
+  };
   useEffect(() => {
     api
       .listMeetings()
-      .then(setList)
+      .then(show)
       .catch((reason: unknown) => setError(errorMessage(reason)));
   }, []);
-  useVocaEvent("voca://meetings", setList);
+  useVocaEvent("voca://meetings", show);
 
   const run = async (action: Promise<unknown>) => {
     try {
@@ -54,9 +61,7 @@ export function Meetings({ language, onLanguageChange }: Props) {
     return error ? <p className="banner banner-error">{error}</p> : null;
   }
 
-  const recording = list.meetings.find(
-    (meeting) => meeting.status.state === "recording",
-  );
+  const recording = list.recording;
   // An error from this page is newer than one from the menu bar.
   const shownError = error ?? list.error;
 
@@ -66,7 +71,11 @@ export function Meetings({ language, onLanguageChange }: Props) {
       <Section title="Record a meeting">
         {recording ? (
           <RecordingRow
-            meeting={recording}
+            live={recording}
+            since={listAt}
+            onPause={() =>
+              run(recording.paused ? api.resumeMeeting() : api.pauseMeeting())
+            }
             onStop={() => void run(api.stopMeeting())}
           />
         ) : (
@@ -79,7 +88,7 @@ export function Meetings({ language, onLanguageChange }: Props) {
             </Row>
             <Row
               label="Meeting notes"
-              description="Records your microphone and your Mac's audio (the others in a call) until you stop it, then writes down who said what. Let everyone know you're recording."
+              description="Records your microphone and your Mac's audio (the others in a call) until you stop it; you can pause in between. Then Transcribe writes down who said what. Let everyone know you're recording."
             >
               <button
                 type="button"
@@ -117,28 +126,50 @@ export function Meetings({ language, onLanguageChange }: Props) {
         )}
       </Section>
       <p className="page-note">
-        Recordings stay on this Mac until they are transcribed, then they are
-        deleted. Transcripts stay until you delete them.
+        Recordings stay on this Mac until they are transcribed (then they are
+        deleted) or you delete them. Only transcribing costs money. Transcripts
+        stay until you delete them.
       </p>
     </>
   );
 }
 
 function RecordingRow({
-  meeting,
+  live,
+  since,
+  onPause,
   onStop,
 }: {
-  meeting: Meeting;
+  live: LiveMeeting;
+  /** When `live` was received. */
+  since: number;
+  onPause: () => Promise<unknown>;
   onStop: () => void;
 }) {
   const now = useNow();
-  const elapsed = now === null ? 0 : (now - meeting.startedAtMs) / 1000;
+  const [busy, setBusy] = useState(false);
+  const running = live.paused || now === null ? 0 : (now - since) / 1000;
+  const elapsed = live.seconds + Math.max(0, running);
   return (
     <Row
-      label={`Recording · ${clock(elapsed)}`}
-      description="Stop when the meeting ends. The menu bar shows the time while recording."
+      label={`${live.paused ? "Paused" : "Recording"} · ${clock(elapsed)}`}
+      description={
+        live.paused
+          ? "Nothing is recorded while paused, and the microphone is off."
+          : "Stop when the meeting ends. The menu bar shows the time while recording."
+      }
     >
-      <span className="recording-dot" aria-hidden />
+      {!live.paused && <span className="recording-dot" aria-hidden />}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void onPause().finally(() => setBusy(false));
+        }}
+      >
+        {live.paused ? "Resume" : "Pause"}
+      </button>
       <button type="button" className="primary" onClick={onStop}>
         Stop
       </button>
@@ -158,8 +189,9 @@ function MeetingRow({
   onDelete: () => void;
 }) {
   const { status } = meeting;
+  const waiting = status.state === "recorded";
   const canTranscribe =
-    status.state === "failed" || status.state === "interrupted";
+    waiting || status.state === "failed" || status.state === "interrupted";
   const label = statusLabel(meeting);
   const details = [
     status.state === "recording"
@@ -196,7 +228,11 @@ function MeetingRow({
           </button>
         )}
         {canTranscribe && (
-          <button type="button" onClick={onTranscribe}>
+          <button
+            type="button"
+            className={waiting ? "primary" : undefined}
+            onClick={onTranscribe}
+          >
             Transcribe
           </button>
         )}

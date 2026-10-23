@@ -73,6 +73,8 @@ export interface Snapshot {
 
 export type MeetingStatus =
   | { state: "recording" }
+  /** Recorded, waiting to be transcribed (that's when it costs) or deleted. */
+  | { state: "recorded" }
   | { state: "transcribing" }
   | { state: "done" }
   /** The recording is kept, so it can be transcribed again. */
@@ -93,10 +95,19 @@ export interface Meeting {
   note: string | null;
 }
 
+/** The meeting being recorded. */
+export interface LiveMeeting {
+  id: number;
+  /** Recorded so far (pauses left out), when the list was sent. */
+  seconds: number;
+  paused: boolean;
+}
+
 /** The Meetings page's list, newest first. */
 export interface MeetingList {
   meetings: Meeting[];
-  /** Why the last meeting couldn't start. */
+  recording: LiveMeeting | null;
+  /** Why the last meeting couldn't start (or pause, or resume). */
   error: string | null;
 }
 

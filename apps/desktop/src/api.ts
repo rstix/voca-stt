@@ -38,6 +38,8 @@ export const api = {
   listMeetings: () => invoke<MeetingList>("list_meetings"),
   /** Resolves once the microphone is on. */
   startMeeting: () => invoke<void>("start_meeting"),
+  pauseMeeting: () => invoke<void>("pause_meeting"),
+  resumeMeeting: () => invoke<void>("resume_meeting"),
   stopMeeting: () => invoke<void>("stop_meeting"),
   getMeeting: (id: number) => invoke<MeetingDetail>("get_meeting", { id }),
   transcribeMeeting: (id: number) => invoke<void>("transcribe_meeting", { id }),

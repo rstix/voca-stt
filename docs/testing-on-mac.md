@@ -155,13 +155,19 @@ With `VOCA_PROVIDER=deepgram` and your key:
 ## 7. Meeting notes
 
 Voca records your microphone and your Mac's own audio (the others in a call). For a quick test
-without a call, play a video or podcast with people talking.
+without a call, play a video or podcast with people talking. A stopped meeting is only
+transcribed when you click **Transcribe** in Settings → Meetings; the steps below assume you do.
 
 | Step | Expected |
 | ---- | -------- |
 | Menu bar → **Start Meeting Notes (English)** (the first time) | Recording starts right away (the clock runs), and macOS asks whether Voca may record your Mac's audio ("…so the other people in a call are in the transcript"). Take a few seconds, then allow it. |
 | After allowing | The icon turns to the recording icon, and `● 0:01` starts counting next to it. The orange microphone dot appears (and a purple one for audio recording, if macOS shows it). The menu now says **Stop Meeting Notes**. |
-| With headphones on: play a video with people talking, and say a few sentences yourself. Menu bar → **Stop Meeting Notes** | The clock disappears. The menu shows "Meeting Notes… (transcribing)" for a while, then "Meeting Notes…". |
+| Menu bar → **Pause Meeting Notes** | The clock shows `❚❚ 0:12` and stops counting; the icon goes back to normal and the orange microphone dot goes away. The menu says **Resume Meeting Notes**. |
+| Say something while paused, then **Resume Meeting Notes** | The clock counts on from where it stopped (`● 0:13`), and the orange dot is back. Later, the transcript has nothing of what you said while paused. |
+| Settings → Meetings while recording: **Pause**, **Resume** | Same as from the menu bar; the row says "Paused · 0:12" / "Recording · 0:13". |
+| With headphones on: play a video with people talking, and say a few sentences yourself. Menu bar → **Stop Meeting Notes** | The clock disappears. The meeting is listed as "Not transcribed yet", with **Transcribe** and **Delete**: nothing is sent yet. |
+| Click **Transcribe** | "Transcribing…" (the menu shows "Meeting Notes… (transcribing)"), then the meeting can be opened. |
+| Record another short meeting, stop it, click **Delete** twice | It disappears without being transcribed (nothing was sent to the server). |
 | Menu bar → **Meeting Notes…** | The window opens on the Meetings tab. The meeting is listed with its date, length and `EN`. |
 | Click it (or **Open**) | Your sentences as **You**; the video's people as "Speaker 1", "Speaker 2"…, with times, in paragraphs. Note how well the speakers are told apart. |
 | The same through the Mac's speakers (no headphones) | The video's words appear once, as Speaker N, not a second time as You. Note any that still show up twice, any of your own words that are missing, and any of your lines shown as Speaker N (or the video's as You). |
@@ -179,7 +185,7 @@ without a call, play a video or podcast with people talking.
 | Dictate with the shortcut while a meeting is recording | Dictation works as usual, and the meeting keeps recording. |
 | Settings → Meetings → **Start recording**, wait a second, **Stop** | Nothing is listed (recordings under 2 seconds are thrown away). |
 | Start a meeting, then quit Voca from the menu bar. Relaunch, open Meetings | The meeting shows "Interrupted: Voca quit while recording", with **Transcribe**. Clicking it transcribes what was recorded. |
-| Stop the server, record a short meeting | It shows "Not transcribed" and "Can't reach the Voca server…". Start the server, click **Transcribe**: it works. |
+| Stop the server, record a short meeting, click **Transcribe** | It shows "Not transcribed" and "Can't reach the Voca server…". Start the server, click **Transcribe**: it works. |
 | **Delete** on a meeting (click twice) | It disappears. Its folder in `~/Library/Application Support/com.vocastt.desktop/meetings/` is gone. |
 | After a meeting is transcribed, look in its folder | `meta.json` and `transcript.json` only: the recordings (`mic.pcm`, `system.pcm`) are deleted. |
 | Microphone permission off, **Start Meeting Notes** | The window opens on Meetings with "Microphone access is off…". |

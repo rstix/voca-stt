@@ -8,6 +8,9 @@
 //! prompt; it joins when it's ready, lined up with the microphone by when each first delivered
 //! sound. Afterwards, whichever file falls behind (a source that delivers nothing for a while) is
 //! filled with silence. Problems with the Mac's audio never stop the meeting: they become a note.
+//!
+//! A pause writes everything so far and turns both devices off (nothing said meanwhile is kept);
+//! resuming continues both files from where the longer one ended, so they stay in step.
 
 use std::{
     fs::{File, OpenOptions},
@@ -42,8 +45,15 @@ const MAX_LAG: u64 = wav::UPLOAD_RATE as u64 / 2;
 pub type NoteHandler = Arc<dyn Fn(String) + Send + Sync>;
 
 pub struct Recorder {
-    stop: mpsc::Sender<()>,
+    commands: mpsc::Sender<Command>,
     thread: thread::JoinHandle<Result<(), String>>,
+}
+
+/// What the recording thread is asked to do, with where to send the answer.
+enum Command {
+    Pause(mpsc::Sender<Result<(), String>>),
+    Resume(mpsc::Sender<Result<(), String>>),
+    Stop,
 }
 
 impl Recorder {
@@ -58,35 +68,72 @@ impl Recorder {
         on_note: NoteHandler,
     ) -> Result<Recorder, String> {
         let mic = open_file(mic)?;
-        let (stop, stopped) = mpsc::channel();
+        let (commands, received) = mpsc::channel();
         let (opened, open_result) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("voca-meeting-audio".into())
             .spawn(move || {
                 let notes = Notes(on_note);
-                record(mic, computer_audio, stopped, opened, on_error, notes)
+                record(mic, computer_audio, received, opened, on_error, notes)
             })
             .map_err(|err| format!("Couldn't start recording: {err}"))?;
         match open_result.recv_timeout(OPEN_TIMEOUT) {
-            Ok(Ok(())) => Ok(Recorder { stop, thread }),
+            Ok(Ok(())) => Ok(Recorder { commands, thread }),
             Ok(Err(message)) => {
                 let _ = thread.join();
                 Err(message)
             }
             Err(_) => {
-                let _ = stop.send(());
+                let _ = commands.send(Command::Stop);
                 Err("The microphone didn't start. Try again.".to_string())
             }
+        }
+    }
+
+    /// For pausing and resuming without holding on to the recorder.
+    pub fn control(&self) -> Control {
+        Control {
+            commands: self.commands.clone(),
         }
     }
 
     /// Stops recording and writes the rest of the audio. Returns the problem if saving the
     /// microphone failed.
     pub fn stop(self) -> Result<(), String> {
-        let _ = self.stop.send(());
+        let _ = self.commands.send(Command::Stop);
         self.thread
             .join()
             .unwrap_or_else(|_| Err("The recording thread crashed.".to_string()))
+    }
+}
+
+/// Pauses and resumes a [`Recorder`].
+pub struct Control {
+    commands: mpsc::Sender<Command>,
+}
+
+impl Control {
+    /// Writes what was recorded so far and stops recording until [`Control::resume`]: nothing
+    /// said meanwhile is kept, and the microphone is off.
+    pub fn pause(&self) -> Result<(), String> {
+        self.ask(Command::Pause)
+    }
+
+    /// Records again after a pause. Fails if the microphone can't start again.
+    pub fn resume(&self) -> Result<(), String> {
+        self.ask(Command::Resume)
+    }
+
+    fn ask(&self, command: fn(mpsc::Sender<Result<(), String>>) -> Command) -> Result<(), String> {
+        const STOPPED: &str = "The meeting isn't being recorded anymore.";
+        let (reply, answer) = mpsc::channel();
+        self.commands
+            .send(command(reply))
+            .map_err(|_| STOPPED.to_string())?;
+        // Resuming may wait for a Bluetooth microphone to start again.
+        answer
+            .recv_timeout(OPEN_TIMEOUT)
+            .unwrap_or_else(|_| Err(STOPPED.to_string()))
     }
 }
 
@@ -120,7 +167,7 @@ fn open_file(path: &Path) -> Result<File, String> {
 fn record(
     mic: File,
     computer_audio: Option<PathBuf>,
-    stopped: mpsc::Receiver<()>,
+    commands: mpsc::Receiver<Command>,
     opened: mpsc::Sender<Result<(), String>>,
     on_error: ErrorHandler,
     notes: Notes,
@@ -134,69 +181,176 @@ fn record(
         }
     };
     let _ = opened.send(Ok(()));
-    let mut mic_writer = PcmWriter::new(mic, microphone.sample_rate);
-
-    let mut starting = computer_audio.map(|path| (start_mac_audio(), path));
-    let mut mac: Option<MacAudio> = None;
+    let mut session = Session {
+        mic_writer: PcmWriter::new(mic, microphone.sample_rate),
+        microphone,
+        starting: computer_audio.map(|path| (start_mac_audio(), path)),
+        mac: None,
+        notes,
+        paused: false,
+    };
 
     // Until stopped (or the Recorder is dropped), write what came in every quarter second.
-    while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(WRITE_EVERY) {
-        if let Err(message) = mic_writer.write(&microphone.take()) {
+    loop {
+        let result = match commands.recv_timeout(WRITE_EVERY) {
+            Err(RecvTimeoutError::Timeout) => session.write(),
+            Ok(Command::Pause(reply)) => {
+                let result = session.pause();
+                let _ = reply.send(result.clone());
+                result
+            }
+            Ok(Command::Resume(reply)) => {
+                let result = session.resume();
+                let _ = reply.send(result.clone());
+                result
+            }
+            Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if let Err(message) = result {
             on_error(message.clone());
             return Err(message);
         }
-        // The Mac's audio, once it has started.
-        if let Some((pending, path)) = &starting {
-            match pending.try_recv() {
-                Err(TryRecvError::Empty) => {}
-                Ok(Ok((input, problem))) => {
-                    match open_file(path) {
-                        Ok(file) => mac = Some(MacAudio::new(input, file, problem)),
-                        Err(err) => notes.not_started(&err),
-                    }
-                    starting = None;
-                }
-                Ok(Err(problem)) => {
-                    notes.not_started(&problem);
-                    starting = None;
-                }
-                Err(TryRecvError::Disconnected) => {
-                    notes.not_started("Voca couldn't start recording it. Start a new meeting.");
-                    starting = None;
-                }
+    }
+    session.finish()
+}
+
+/// A meeting being recorded: the microphone, and the Mac's audio once it has started.
+struct Session {
+    microphone: AudioInput,
+    mic_writer: PcmWriter,
+    /// The Mac's audio while it is starting, and the file it goes to.
+    starting: Option<(mpsc::Receiver<MacStart>, PathBuf)>,
+    mac: Option<MacAudio>,
+    notes: Notes,
+    paused: bool,
+}
+
+impl Session {
+    /// Writes what came in since the last time. An error means the microphone's file can't be
+    /// written: recording stops.
+    fn write(&mut self) -> Result<(), String> {
+        if self.paused {
+            // A device that couldn't be paused still delivers: none of it is kept.
+            let _ = self.microphone.take();
+            if let Some(recording) = &self.mac {
+                let _ = recording.input.take();
             }
+            self.join_mac_audio();
+            return Ok(());
         }
-        if let Some(recording) = &mut mac
-            && let Err(problem) = recording.write(&microphone, &mic_writer)
+        self.mic_writer.write(&self.microphone.take())?;
+        self.join_mac_audio();
+        if let Some(recording) = &mut self.mac
+            && let Err(problem) = recording.write(&self.microphone, &self.mic_writer)
         {
-            notes.stopped(mic_writer.written, &problem);
-            if let Some(recording) = mac.take() {
+            self.notes.stopped(self.mic_writer.written, &problem);
+            if let Some(recording) = self.mac.take() {
                 recording.close();
             }
         }
         // A microphone that delivered nothing for a while (it was switched, say) catches up.
-        if let Some(recording) = &mac
-            && let Err(message) = mic_writer.catch_up_with(recording.writer.written)
-        {
-            on_error(message.clone());
-            return Err(message);
+        if let Some(recording) = &self.mac {
+            self.mic_writer.catch_up_with(recording.writer.written)?;
         }
+        Ok(())
     }
 
-    if starting.is_some() {
-        notes.not_started(
-            "It was still starting when the meeting stopped. If macOS asked for permission, allow \
-             Voca, then start a new meeting.",
-        );
+    /// The Mac's audio joins once it has started.
+    fn join_mac_audio(&mut self) {
+        let Some((pending, path)) = &self.starting else {
+            return;
+        };
+        match pending.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(Ok((input, problem))) => match open_file(path) {
+                Ok(file) => {
+                    // Started during a pause: it waits too, and is lined up when recording resumes.
+                    if self.paused
+                        && let Err(err) = input.pause()
+                    {
+                        log::warn!("{err}");
+                    }
+                    self.mac = Some(MacAudio::new(input, file, problem));
+                }
+                Err(err) => self.notes.not_started(&err),
+            },
+            Ok(Err(problem)) => self.notes.not_started(&problem),
+            Err(TryRecvError::Disconnected) => self
+                .notes
+                .not_started("Voca couldn't start recording it. Start a new meeting."),
+        }
+        self.starting = None;
     }
-    let rest = microphone.close();
-    mic_writer.write(&rest)?;
-    if let Some(recording) = mac
-        && let Err(problem) = recording.finish()
-    {
-        notes.stopped(mic_writer.written, &problem);
+
+    /// Writes everything so far, then turns the devices off.
+    fn pause(&mut self) -> Result<(), String> {
+        if self.paused {
+            return Ok(());
+        }
+        self.write()?;
+        // If a device can't be paused, what it delivers is thrown away instead (see `write`).
+        if let Err(err) = self.microphone.pause() {
+            log::warn!("{err}");
+        }
+        if let Some(recording) = &self.mac
+            && let Err(err) = recording.input.pause()
+        {
+            log::warn!("{err}");
+        }
+        self.paused = true;
+        Ok(())
     }
-    mic_writer.finish()
+
+    /// Turns the devices back on, with both files lined up again: each continues from where the
+    /// longer one ended.
+    fn resume(&mut self) -> Result<(), String> {
+        if !self.paused {
+            return Ok(());
+        }
+        let _ = self.microphone.take();
+        if let Some(recording) = &mut self.mac {
+            let _ = recording.input.take();
+            let end = recording.writer.written.max(self.mic_writer.written);
+            self.mic_writer.pad_to(end)?;
+            let lined_up = recording
+                .writer
+                .pad_to(end)
+                .and_then(|()| recording.input.resume());
+            match lined_up {
+                // Lined up by position now, not by when each first delivered sound.
+                Ok(()) => recording.aligned = true,
+                Err(problem) => {
+                    self.notes.stopped(self.mic_writer.written, &problem);
+                    if let Some(recording) = self.mac.take() {
+                        recording.close();
+                    }
+                }
+            }
+        }
+        self.microphone.resume()?;
+        self.paused = false;
+        Ok(())
+    }
+
+    /// Writes the rest and closes the files. Returns the problem if saving the microphone failed.
+    fn finish(mut self) -> Result<(), String> {
+        if self.starting.is_some() {
+            self.notes.not_started(
+                "It was still starting when the meeting stopped. If macOS asked for permission, \
+                 allow Voca, then start a new meeting.",
+            );
+        }
+        let rest = self.microphone.close();
+        if !self.paused {
+            self.mic_writer.write(&rest)?;
+        }
+        if let Some(recording) = self.mac.take()
+            && let Err(problem) = recording.finish(!self.paused)
+        {
+            self.notes.stopped(self.mic_writer.written, &problem);
+        }
+        self.mic_writer.finish()
+    }
 }
 
 /// What starting the Mac's audio gives back: the input, and where its stream reports problems.
@@ -284,10 +438,10 @@ impl MacAudio {
         self.writer.catch_up_with(mic_writer.written)
     }
 
-    /// Writes the rest and closes the file.
-    fn finish(mut self) -> Result<(), String> {
+    /// Writes the rest (unless `keep_rest` is off: stopped during a pause) and closes the file.
+    fn finish(mut self, keep_rest: bool) -> Result<(), String> {
         let rest = self.input.close();
-        if self.aligned {
+        if self.aligned && keep_rest {
             self.writer.write(&rest)?;
         }
         self.writer.finish()
@@ -349,6 +503,11 @@ impl PcmWriter {
             return Ok(());
         }
         self.write_silence(behind)
+    }
+
+    /// Adds silence until `end` (16 kHz samples) have been written.
+    fn pad_to(&mut self, end: u64) -> Result<(), String> {
+        self.write_silence(end.saturating_sub(self.written))
     }
 
     /// Appends `samples` (16 kHz) of silence.
@@ -450,5 +609,11 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len(), 36_000 * 2);
         assert!(bytes[4_000 * 2..].iter().all(|&byte| byte == 0));
+
+        // After a pause, both files continue from where the longer one ended.
+        writer.pad_to(40_000).unwrap();
+        assert_eq!(writer.written, 40_000);
+        writer.pad_to(10_000).unwrap();
+        assert_eq!(writer.written, 40_000);
     }
 }

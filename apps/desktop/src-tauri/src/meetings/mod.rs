@@ -8,8 +8,10 @@
 //! - `flac`: packs a recording for upload.
 //!
 //! The audio goes to disk as it is recorded, so quitting (or a crash) keeps it: the meeting then
-//! shows as interrupted and can still be transcribed. Once the transcript is saved, the audio is
-//! deleted. One meeting records at a time; others can be transcribing meanwhile.
+//! shows as interrupted and can still be transcribed. A meeting can be paused while recording.
+//! Once stopped, it waits on this Mac until the person transcribes it (transcribing is what
+//! costs money) or deletes it. Once the transcript is saved, the audio is deleted. One meeting
+//! records at a time; others can be transcribing meanwhile.
 //!
 //! Every change to a meeting's files happens while holding `Meetings::changes`, one at a time.
 //! It is never held while waiting for the main thread.
@@ -29,7 +31,7 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use model::{MAX_MEETING, MIN_MEETING, Meeting, Paragraph, Speaker, Status};
+use model::{Clock, MAX_MEETING, MIN_MEETING, Meeting, Paragraph, Speaker, Status};
 pub use model::{MeetingId, Segment, timestamp};
 use recorder::{NoteHandler, Recorder};
 use store::Store;
@@ -70,8 +72,18 @@ struct Live {
 
 struct Recording {
     id: MeetingId,
-    started: Instant,
+    clock: Clock,
     recorder: Recorder,
+}
+
+/// The meeting being recorded, for the menu bar and the Meetings page.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMeeting {
+    pub id: MeetingId,
+    /// Recorded so far, pauses left out.
+    pub seconds: f64,
+    pub paused: bool,
 }
 
 /// The Meetings page's list.
@@ -79,6 +91,8 @@ struct Recording {
 #[serde(rename_all = "camelCase")]
 pub struct MeetingList {
     meetings: Vec<Meeting>,
+    /// The meeting being recorded, if one is.
+    recording: Option<LiveMeeting>,
     error: Option<String>,
 }
 
@@ -129,10 +143,14 @@ impl Meetings {
         }
     }
 
-    /// When the meeting being recorded started, if one is.
-    pub fn recording_since(&self) -> Option<Instant> {
+    /// The meeting being recorded, if one is.
+    pub fn recording(&self) -> Option<LiveMeeting> {
         let live = self.live.lock().unwrap();
-        live.recording.as_ref().map(|recording| recording.started)
+        live.recording.as_ref().map(|recording| LiveMeeting {
+            id: recording.id,
+            seconds: recording.clock.elapsed(Instant::now()).as_secs_f64(),
+            paused: recording.clock.paused(),
+        })
     }
 
     /// Whether any meeting is being transcribed.
@@ -215,7 +233,7 @@ fn start_recording(app: &AppHandle, meetings: &Meetings) -> Result<MeetingId, St
     };
     meetings.live.lock().unwrap().recording = Some(Recording {
         id,
-        started: Instant::now(),
+        clock: Clock::start(Instant::now()),
         recorder,
     });
     keep_time(app, id);
@@ -237,6 +255,56 @@ fn add_note(app: &AppHandle, id: MeetingId, note: String) {
     announce(app);
 }
 
+/// Pauses the meeting being recorded: nothing is recorded, and the microphone is off, until it
+/// is resumed. Don't call this on the main thread.
+pub fn pause(app: &AppHandle) -> Result<(), String> {
+    set_paused(app, true)
+}
+
+/// Resumes a paused meeting. Don't call this on the main thread.
+pub fn resume(app: &AppHandle) -> Result<(), String> {
+    set_paused(app, false)
+}
+
+fn set_paused(app: &AppHandle, pause: bool) -> Result<(), String> {
+    let meetings = app.state::<Meetings>();
+    let result = (|| {
+        // Not at the same time as starting or stopping, which hold `changes` too.
+        let _held = meetings.changes.lock().unwrap();
+        // `live` isn't held while the recording thread answers (resuming can take a few seconds
+        // for a Bluetooth microphone): the menu bar reads it on the main thread.
+        let control = {
+            let live = meetings.live.lock().unwrap();
+            let recording = live
+                .recording
+                .as_ref()
+                .ok_or("No meeting is being recorded.")?;
+            if recording.clock.paused() == pause {
+                return Ok(());
+            }
+            recording.recorder.control()
+        };
+        let at = Instant::now();
+        if pause {
+            control.pause()?;
+        } else {
+            control.resume()?;
+        }
+        if let Some(recording) = &mut meetings.live.lock().unwrap().recording {
+            if pause {
+                recording.clock.pause(at);
+            } else {
+                recording.clock.resume(Instant::now());
+            }
+        }
+        log::info!("Meeting {}", if pause { "paused" } else { "resumed" });
+        Ok(())
+    })();
+    meetings.live.lock().unwrap().error = result.as_ref().err().cloned();
+    announce(app);
+    result
+}
+
 /// Updates the menu bar clock every second, and stops the meeting at the maximum length.
 fn keep_time(app: &AppHandle, id: MeetingId) {
     let app = app.clone();
@@ -245,7 +313,7 @@ fn keep_time(app: &AppHandle, id: MeetingId) {
             thread::sleep(Duration::from_secs(1));
             let meetings = app.state::<Meetings>();
             let elapsed = match &meetings.live.lock().unwrap().recording {
-                Some(recording) if recording.id == id => recording.started.elapsed(),
+                Some(recording) if recording.id == id => recording.clock.elapsed(Instant::now()),
                 _ => return,
             };
             if elapsed >= MAX_MEETING {
@@ -258,9 +326,9 @@ fn keep_time(app: &AppHandle, id: MeetingId) {
     });
 }
 
-/// Stops the meeting being recorded and sends it to be transcribed. With `only`, stops only that
-/// meeting (a late stop for an earlier one does nothing). `problem` is why recording had to stop,
-/// if it wasn't the user.
+/// Stops the meeting being recorded. It then waits on this Mac until the person transcribes or
+/// deletes it. With `only`, stops only that meeting (a late stop for an earlier one does
+/// nothing). `problem` is why recording had to stop, if it wasn't the user.
 ///
 /// Waits for the recording to be saved. Don't call this on the main thread.
 pub fn stop(app: &AppHandle, only: Option<MeetingId>, problem: Option<String>) {
@@ -275,7 +343,7 @@ pub fn stop(app: &AppHandle, only: Option<MeetingId>, problem: Option<String>) {
     };
     let Some(Recording {
         id,
-        started,
+        clock,
         recorder,
     }) = recording
     else {
@@ -287,11 +355,10 @@ pub fn stop(app: &AppHandle, only: Option<MeetingId>, problem: Option<String>) {
     };
     let seconds = meetings.store.recorded_seconds(id);
     log::info!(
-        "Meeting {id} stopped after {:.1} minutes",
-        started.elapsed().as_secs_f64() / 60.0
+        "Meeting {id} stopped after {:.1} minutes of recording",
+        clock.elapsed(Instant::now()).as_secs_f64() / 60.0
     );
 
-    let transcribe = problem.is_none();
     if seconds < MIN_MEETING.as_secs_f64() {
         log::info!("Meeting {id} was too short to keep");
         if let Err(err) = meetings.store.delete(id) {
@@ -307,16 +374,14 @@ pub fn stop(app: &AppHandle, only: Option<MeetingId>, problem: Option<String>) {
                     problem.trim_end_matches('.')
                 ),
             },
-            None => Status::Transcribing,
+            None => Status::Recorded,
         };
         let saved = meetings.modify(&held, id, |meeting| {
             meeting.duration_seconds = seconds;
             meeting.status = status;
         });
-        match saved {
-            Ok(_) if transcribe => send_for_transcription(app, id),
-            Ok(_) => {}
-            Err(err) => log::warn!("Couldn't save meeting {id}: {err}"),
+        if let Err(err) = saved {
+            log::warn!("Couldn't save meeting {id}: {err}");
         }
     }
     drop(held);
@@ -343,8 +408,9 @@ pub fn shut_down(app: &AppHandle) {
     }
 }
 
-/// Sends a meeting whose transcription failed (or was interrupted) again.
-pub fn transcribe_again(app: &AppHandle, id: MeetingId) -> Result<(), String> {
+/// Sends a recorded meeting to be transcribed (also one whose transcription failed, or that was
+/// interrupted).
+pub fn transcribe(app: &AppHandle, id: MeetingId) -> Result<(), String> {
     let meetings = app.state::<Meetings>();
     {
         let held = meetings.changes.lock().unwrap();
@@ -486,6 +552,7 @@ pub fn list(app: &AppHandle) -> MeetingList {
     let meetings = app.state::<Meetings>();
     MeetingList {
         meetings: meetings.store.list(),
+        recording: meetings.recording(),
         error: meetings.live.lock().unwrap().error.clone(),
     }
 }

@@ -34,11 +34,13 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
 - The last 20 dictations are kept on this Mac as a backup, so a failed paste never loses text.
   You can copy them again from Settings or the menu bar. Dictation audio is never stored.
 - **Meeting notes**: menu bar → **Start Meeting Notes** records your microphone and your Mac's
-  own audio (the others in a call, also on headphones) until you stop it. Then the server
-  transcribes the whole meeting with who said what: "You", and "Speaker 1", "Speaker 2"… for the
-  others. Read, rename speakers and copy the transcript in Settings → Meetings. The recording is
-  kept on this Mac only until it is transcribed. The first meeting asks for permission to record
-  the Mac's audio (macOS 14.2 or later).
+  own audio (the others in a call, also on headphones) until you stop it; **Pause** in between
+  (nothing is recorded, the microphone is off). Stopped meetings wait in Settings → Meetings:
+  **Transcribe** has the server write down who said what ("You", and "Speaker 1", "Speaker 2"…
+  for the others), or **Delete** a meeting you don't need. Transcribing is what costs money,
+  recording doesn't. Read, rename speakers and copy the transcript there too. The recording is
+  kept on this Mac only until it is transcribed or deleted. The first meeting asks for
+  permission to record the Mac's audio (macOS 14.2 or later).
 - English, Czech and Spanish. Switch the language from the menu bar.
 
 ## Repository layout

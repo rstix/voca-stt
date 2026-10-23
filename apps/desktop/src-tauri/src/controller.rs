@@ -191,7 +191,7 @@ impl Worker {
         // doesn't interrupt the music. Not during meeting notes: the call would go quiet.
         if !self.quiet_checked && now.duration_since(started_at) >= MIN_RECORDING {
             self.quiet_checked = true;
-            let meeting = self.app.state::<Meetings>().recording_since().is_some();
+            let meeting = self.app.state::<Meetings>().recording().is_some();
             if app_state::mute_while_dictating(&self.app) && !meeting {
                 output::mute_others();
             }
