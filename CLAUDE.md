@@ -31,8 +31,9 @@ Milestone status lives in `README.md` (Roadmap). Architecture and decisions are 
   never be called on the main thread (menu actions spawn a thread for it).
 - Menu refreshes and indicator show/hide are queued on the main thread without waiting, so the
   controller (and the microphone start) is never held up by UI work.
-- The recording indicator must never take keyboard focus. It is a non-focusable window shown with
-  `orderFrontRegardless` (`src/macos/window.rs`). Otherwise ⌘V would paste into Voca itself.
+- The recording indicator must never take keyboard focus. It is a non-focusable, non-activating
+  panel shown with `orderFrontRegardless` (`src/macos/window.rs`). Otherwise ⌘V would paste into
+  Voca itself.
 - `src/types.ts` mirrors the Rust serde types (camelCase). Keep the two in sync.
 
 ## Privacy and security

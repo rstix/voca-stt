@@ -90,7 +90,7 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Press ⌃⌥L, then dictate | The menu bar shows `CS`, the pill shows `CS`, and the text comes out in Czech. Press ⌃⌥L again: back to `EN`. |
 | Settings → Language shortcut → **Remove** | The code disappears from the menu bar; ⌃⌥L does nothing. |
 | Menu bar → Copy Recent Dictation | Recent dictations are listed. Clicking one copies it. |
-| Dictate in full-screen apps and on another Space (desktop) | The pill appears on that screen and doesn't steal focus. |
+| Dictate in full-screen apps (e.g. Claude, Safari or a video in full screen) and on another Space (desktop) | The pill appears on that screen, over the full-screen app, and doesn't steal focus: the text is pasted into the full-screen app, which stays full screen. |
 | Multiple displays | The pill appears on the display with the mouse pointer. |
 
 ## 5. App failure paths
