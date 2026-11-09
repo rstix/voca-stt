@@ -65,7 +65,8 @@ macOS remembers permissions per **code signature**:
 
 ## Opening an unsigned build (CI artifact)
 
-1. Download `Voca-macos-unsigned` from the CI run and unzip it twice (GitHub zips the zip).
+1. Start a build: GitHub → Actions → CI → Run workflow (on `main`). When it's done, download
+   `Voca-macos-unsigned` from that run and unzip it twice (GitHub zips the zip).
 2. Move `Voca.app` to `/Applications`.
 3. Remove the download quarantine flag: `xattr -dr com.apple.quarantine /Applications/Voca.app`.
    Without this step macOS says **"“Voca” is damaged and can't be opened"**. The app isn't
