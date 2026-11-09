@@ -7,6 +7,7 @@ import { api, errorMessage, useVocaEvent } from "./api";
 import { LanguageSelect, Row, Section } from "./components";
 import {
   clock,
+  meetingCost,
   meetingDate,
   meetingLength,
   statusLabel,
@@ -198,6 +199,7 @@ function MeetingRow({
       ? null
       : meetingLength(meeting.durationSeconds),
     meeting.language.toUpperCase(),
+    meeting.costUsd === null ? null : meetingCost(meeting.costUsd),
     label || null,
   ].filter(Boolean);
 
@@ -305,8 +307,15 @@ function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
             {meetingDate(detail.meeting.startedAtMs)}
           </h1>
           <p className="subtle meeting-subtitle">
-            {meetingLength(detail.meeting.durationSeconds)} ·{" "}
-            {detail.meeting.language.toUpperCase()}
+            {[
+              meetingLength(detail.meeting.durationSeconds),
+              detail.meeting.language.toUpperCase(),
+              detail.meeting.costUsd === null
+                ? null
+                : `transcribing cost ${meetingCost(detail.meeting.costUsd)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
           {detail.meeting.note && (
             <p className="banner meeting-note">{detail.meeting.note}</p>

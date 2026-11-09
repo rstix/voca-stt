@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Meeting, MeetingStatus } from "./types";
 
-import { clock, meetingLength, statusLabel } from "./meetingFormat";
+import {
+  clock,
+  meetingCost,
+  meetingLength,
+  statusLabel,
+} from "./meetingFormat";
 
 describe("clock", () => {
   it("shows hours only when needed", () => {
@@ -22,6 +27,14 @@ describe("meetingLength", () => {
   });
 });
 
+describe("meetingCost", () => {
+  it("rounds to cents, and says when it's less than one", () => {
+    expect(meetingCost(0.0817)).toBe("≈ $0.08");
+    expect(meetingCost(1.2)).toBe("≈ $1.20");
+    expect(meetingCost(0.0021)).toBe("< $0.01");
+  });
+});
+
 describe("statusLabel", () => {
   const meeting = (status: MeetingStatus): Meeting => ({
     id: 1,
@@ -31,6 +44,7 @@ describe("statusLabel", () => {
     status,
     speakerNames: {},
     note: null,
+    costUsd: null,
   });
 
   it("says when a recording waits to be transcribed", () => {

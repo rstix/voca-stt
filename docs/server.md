@@ -89,7 +89,10 @@ recording. For Czech, Deepgram's "10" for the word "ten" ("that") is turned back
 dictations too. Meetings
 can be up to 4 hours and `VOCA_MAX_MEETING_MB`, and count against their own daily allowance,
 `VOCA_DAILY_MEETING_MINUTES`. The length is counted from the FLAC frames (not just the file's
-header) before transcribing, and settled with the length Deepgram measured afterwards.
+header) before transcribing, and settled with the length Deepgram measured afterwards. The
+answer also has `costUsd`: what Deepgram charged, estimated from that length, the number of
+channels and `DEEPGRAM_USD_PER_MINUTE` (`null` with the fake provider). Deepgram's own usage
+page has the exact amount.
 
 `POST /v1/warmup` (answers 204) is sent by the app when someone presses the shortcut. The server
 then opens its connection to Deepgram while they're still speaking, and keeps it open for a
@@ -109,6 +112,7 @@ All settings come from environment variables, or from `.env` in `services/api`:
 | `DEEPGRAM_API_KEY` | (none) | Required for `deepgram` |
 | `DEEPGRAM_MODEL` | `nova-3` | Deepgram model |
 | `DEEPGRAM_BASE_URL` | `https://api.deepgram.com` | `https://api.eu.deepgram.com` uses Deepgram's EU servers: closer to Europe, and the audio stays in the EU |
+| `DEEPGRAM_USD_PER_MINUTE` | `0.0043` | Deepgram's price per minute of audio (per channel), used to show what a meeting cost. The default is Nova-3's pay-as-you-go price for recordings; set your plan's price if it differs |
 | `VOCA_TOKENS` | (none) | `name:sha256` entries, comma-separated; create with `voca-api token <name>` |
 | `VOCA_DAILY_LIMIT_MINUTES` | `60` | Minutes of audio per person per day |
 | `VOCA_REQUESTS_PER_MINUTE` | `30` | Dictations per person per minute |

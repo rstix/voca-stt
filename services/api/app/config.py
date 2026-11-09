@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     deepgram_base_url: str = Field(
         default="https://api.deepgram.com", validation_alias="DEEPGRAM_BASE_URL"
     )
+    # Deepgram's price per minute of audio, per channel, for showing what a meeting cost. The
+    # default is Nova-3's pay-as-you-go price for recordings (speaker labels included).
+    deepgram_usd_per_minute: float = Field(
+        default=0.0043, ge=0, validation_alias="DEEPGRAM_USD_PER_MINUTE"
+    )
 
     # Who may use the server: comma-separated "name:sha256-of-token" pairs.
     # Create entries with `uv run voca-api token <name>`.

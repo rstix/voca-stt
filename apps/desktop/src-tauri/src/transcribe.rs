@@ -102,13 +102,21 @@ pub fn transcribe(clip: &AudioClip, language: Language, server: &Server) -> Resu
     result.map(|transcription| transcription.text)
 }
 
+/// A meeting as the server transcribed it.
+#[derive(Debug, PartialEq)]
+pub struct MeetingResult {
+    pub segments: Vec<Segment>,
+    /// What transcribing it cost (an estimate from the server; none from older servers).
+    pub cost_usd: Option<f64>,
+}
+
 /// Sends a meeting recording (FLAC, see `meetings::flac`) to the server, which answers with who
 /// said what. Like dictation, only a failed connection is retried.
 pub fn transcribe_meeting(
     audio: &Path,
     language: Language,
     server: &Server,
-) -> Result<Vec<Segment>, String> {
+) -> Result<MeetingResult, String> {
     let token = token(server)?;
     settings::validate_server_url(&server.url)?;
     let size = fs::metadata(audio)
@@ -143,7 +151,10 @@ pub fn transcribe_meeting(
         ),
         Err(message) => log::warn!("Meeting transcription failed: {message}"),
     }
-    result.map(|transcription| transcription.segments)
+    result.map(|transcription| MeetingResult {
+        segments: transcription.segments,
+        cost_usd: transcription.cost_usd,
+    })
 }
 
 /// Tells the server that a recording is on its way, so it can open its connection to Deepgram
@@ -235,6 +246,8 @@ struct Transcription {
 struct MeetingTranscription {
     segments: Vec<Segment>,
     duration_seconds: f64,
+    #[serde(default)]
+    cost_usd: Option<f64>,
 }
 
 /// The server's error body: `{"error": {"code", "message", "retryable"}}`.
@@ -445,7 +458,7 @@ mod tests {
             (
                 200,
                 r#"{"segments":[{"start":0.5,"end":2.0,"channel":0,"speaker":1,"text":"Ahoj."}],
-                    "language":"cs","durationSeconds":61.0}"#,
+                    "language":"cs","durationSeconds":61.0,"costUsd":0.0044}"#,
             ),
         ]);
         let dir = std::env::temp_dir().join(format!("voca-meeting-upload-{}", std::process::id()));
@@ -453,9 +466,9 @@ mod tests {
         let audio = dir.join("upload.flac");
         std::fs::write(&audio, b"fLaC and the rest").unwrap();
 
-        let segments = transcribe_meeting(&audio, Language::Cs, &server(url)).unwrap();
+        let result = transcribe_meeting(&audio, Language::Cs, &server(url)).unwrap();
         assert_eq!(
-            segments,
+            result.segments,
             vec![Segment {
                 start: 0.5,
                 end: 2.0,
@@ -464,6 +477,7 @@ mod tests {
                 text: "Ahoj.".into()
             }]
         );
+        assert_eq!(result.cost_usd, Some(0.0044));
         let (head, _) = received.recv().unwrap();
         assert!(head.starts_with("GET /v1/me HTTP/1.1"));
         let (head, body) = received.recv().unwrap();

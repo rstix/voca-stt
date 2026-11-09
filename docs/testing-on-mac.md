@@ -166,7 +166,7 @@ transcribed when you click **Transcribe** in Settings → Meetings; the steps be
 | Say something while paused, then **Resume Meeting Notes** | The clock counts on from where it stopped (`● 0:13`), and the orange dot is back. Later, the transcript has nothing of what you said while paused. |
 | Settings → Meetings while recording: **Pause**, **Resume** | Same as from the menu bar; the row says "Paused · 0:12" / "Recording · 0:13". |
 | With headphones on: play a video with people talking, and say a few sentences yourself. Menu bar → **Stop Meeting Notes** | The clock disappears. The meeting is listed as "Not transcribed yet", with **Transcribe** and **Delete**: nothing is sent yet. |
-| Click **Transcribe** | "Transcribing…" (the menu shows "Meeting Notes… (transcribing)"), then the meeting can be opened. |
+| Click **Transcribe** | "Transcribing…" (the menu shows "Meeting Notes… (transcribing)"), then the meeting can be opened. The list and the meeting show what it cost, e.g. "≈ $0.08" for a 20-minute meeting (Deepgram's usage page in its console has the exact amount). |
 | Record another short meeting, stop it, click **Delete** twice | It disappears without being transcribed (nothing was sent to the server). |
 | Menu bar → **Meeting Notes…** | The window opens on the Meetings tab. The meeting is listed with its date, length and `EN`. |
 | Click it (or **Open**) | Your sentences as **You**; the video's people as "Speaker 1", "Speaker 2"…, with times, in paragraphs. Note how well the speakers are told apart. |

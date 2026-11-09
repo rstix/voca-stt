@@ -438,24 +438,29 @@ fn send_for_transcription(app: &AppHandle, id: MeetingId) {
 
         let meetings = app.state::<Meetings>();
         let held = meetings.changes.lock().unwrap();
-        let (status, note) = match result {
-            Ok((segments, note)) => {
+        let (status, note, cost_usd) = match result {
+            Ok(done) => {
                 log::info!(
-                    "Meeting {id} transcribed ({segments} segments) in {} s",
+                    "Meeting {id} transcribed ({} segments) in {} s",
+                    done.segments,
                     started.elapsed().as_secs()
                 );
                 // The transcript is saved, so the recording can go.
                 meetings.store.delete_audio(id);
-                (Status::Done, note)
+                (Status::Done, done.note, done.cost_usd)
             }
             Err(message) => {
                 log::warn!("Meeting {id} couldn't be transcribed: {message}");
-                (Status::Failed { message }, None)
+                (Status::Failed { message }, None, None)
             }
         };
         let saved = meetings.modify(&held, id, |meeting| {
             meeting.status = status;
             meeting.note = model::with_note(meeting.note.take(), note);
+            // Added up, should a meeting ever be transcribed twice.
+            if let Some(cost) = cost_usd {
+                meeting.cost_usd = Some(meeting.cost_usd.unwrap_or(0.0) + cost);
+            }
         });
         if let Err(err) = saved {
             log::warn!("Couldn't save meeting {id}: {err}");
@@ -466,9 +471,17 @@ fn send_for_transcription(app: &AppHandle, id: MeetingId) {
     });
 }
 
-/// Packs, uploads and saves the transcript. Returns how many segments it has, and a note for the
-/// meeting if the Mac's audio was silent.
-fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<(usize, Option<String>), String> {
+/// A meeting's transcript, saved.
+struct Transcribed {
+    segments: usize,
+    /// For the meeting, if the Mac's audio was silent.
+    note: Option<String>,
+    /// What transcribing it cost, if the server said.
+    cost_usd: Option<f64>,
+}
+
+/// Packs, uploads and saves the transcript.
+fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<Transcribed, String> {
     let meetings = app.state::<Meetings>();
     let meeting = meetings.store.load(id).ok_or(GONE)?;
     let (inputs, note) = channels(&meetings.store, id);
@@ -483,19 +496,23 @@ fn transcribe_meeting(app: &AppHandle, id: MeetingId) -> Result<(usize, Option<S
                 );
             }
             let server = app_state::server(app);
-            let segments = transcribe::transcribe_meeting(&upload, meeting.language, &server)?;
-            Ok((segments, encoded.mac_sound))
+            let result = transcribe::transcribe_meeting(&upload, meeting.language, &server)?;
+            Ok((result, encoded.mac_sound))
         },
     );
     meetings.store.delete_upload(id);
-    let (segments, mac_sound) = result?;
+    let (result, mac_sound) = result?;
     let transcript = model::Transcript {
         channels: 1,
-        you: model::you_speakers(&segments, &mac_sound),
-        segments,
+        you: model::you_speakers(&result.segments, &mac_sound),
+        segments: result.segments,
     };
     meetings.store.save_transcript(id, &transcript)?;
-    Ok((transcript.segments.len(), note))
+    Ok(Transcribed {
+        segments: transcript.segments.len(),
+        note,
+        cost_usd: result.cost_usd,
+    })
 }
 
 /// The recordings to send (mixed into one): the microphone, and the Mac's audio if it has sound

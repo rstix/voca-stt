@@ -196,8 +196,28 @@ def test_transcribes_a_meeting_with_speakers():
         ],
         "language": "cs",
         "durationSeconds": 600.0,
+        # The fake speech service costs nothing.
+        "costUsd": None,
     }
     assert provider.calls == [{"content_type": "audio/flac", "language": "cs", "seconds": 600.0}]
+
+
+class PricedProvider(MeetingProvider):
+    name = "deepgram"
+
+
+def test_says_what_a_meeting_cost():
+    # Deepgram measured 9.5 minutes, on two channels, at $0.0043 a minute each.
+    provider = PricedProvider(measured=570.0)
+    with TestClient(create_app(make_settings(), provider)) as client:
+        response = post_meeting(client, flac_file(600.0))
+    assert response.json()["costUsd"] == round(9.5 * 2 * 0.0043, 4)
+
+    # One channel (what the app sends now), at the plan's own price.
+    settings = make_settings(DEEPGRAM_USD_PER_MINUTE=0.0036)
+    with TestClient(create_app(settings, PricedProvider())) as client:
+        response = post_meeting(client, flac_file(600.0, channels=1))
+    assert response.json()["costUsd"] == round(10 * 0.0036, 4)
 
 
 def test_accepts_wav_and_needs_a_token():

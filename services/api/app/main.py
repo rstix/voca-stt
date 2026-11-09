@@ -51,7 +51,7 @@ class TranscriptionResponse(_Response):
 class MeetingSegment(_Response):
     start: float
     end: float
-    # 0: the person recording. 1: everyone else (their computer's audio).
+    # 0 for the app's one channel. Older apps sent two: 0 the person recording, 1 everyone else.
     channel: int
     speaker: int
     text: str
@@ -61,6 +61,8 @@ class MeetingResponse(_Response):
     segments: list[MeetingSegment]
     language: Language
     duration_seconds: float
+    # What Deepgram charged, estimated (None without Deepgram, e.g. the fake provider).
+    cost_usd: float | None = None
 
 
 class MeResponse(_Response):
@@ -189,13 +191,15 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
                 error.status, "provider_error", error.message, retryable=error.retryable
             ) from error
         reservation.settle(transcript.seconds)
+        cost = meeting_cost(transcript.seconds, info.channels)
         log.info(
-            "Transcribed a %.1f-minute %s meeting (%d segments) for %s in %d ms",
+            "Transcribed a %.1f-minute %s meeting (%d segments) for %s in %d ms, about $%.4f",
             transcript.seconds / 60,
             language,
             len(transcript.segments),
             user,
             (time.monotonic() - started) * 1000,
+            cost or 0,
         )
         return MeetingResponse(
             segments=[
@@ -210,7 +214,16 @@ def create_app(settings: Settings | None = None, provider: SpeechProvider | None
             ],
             language=language,
             duration_seconds=round(transcript.seconds, 2),
+            cost_usd=cost,
         )
+
+    def meeting_cost(seconds: float, channels: int) -> float | None:
+        """What Deepgram charges for a meeting: each channel's minutes, at the per-minute price
+        (DEEPGRAM_USD_PER_MINUTE), from the length Deepgram measured. An estimate: Deepgram's
+        own usage page has the exact amount."""
+        if provider.name != "deepgram":
+            return None
+        return round(seconds / 60 * channels * settings.deepgram_usd_per_minute, 4)
 
     return app
 

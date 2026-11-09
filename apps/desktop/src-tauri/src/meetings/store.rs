@@ -65,6 +65,7 @@ impl Store {
             status: Status::Recording,
             speaker_names: Default::default(),
             note: None,
+            cost_usd: None,
         };
         self.save(&meeting)?;
         Ok(meeting)
