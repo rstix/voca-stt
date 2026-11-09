@@ -207,11 +207,11 @@ class PricedProvider(MeetingProvider):
 
 
 def test_says_what_a_meeting_cost():
-    # Deepgram measured 9.5 minutes, on two channels, at $0.0043 a minute each.
+    # Deepgram measured 9.5 minutes, on two channels, at $0.26 an hour each.
     provider = PricedProvider(measured=570.0)
     with TestClient(create_app(make_settings(), provider)) as client:
         response = post_meeting(client, flac_file(600.0))
-    assert response.json()["costUsd"] == round(9.5 * 2 * 0.0043, 4)
+    assert response.json()["costUsd"] == round(9.5 * 2 * 0.26 / 60, 4)
 
     # One channel (what the app sends now), at the plan's own price.
     settings = make_settings(DEEPGRAM_USD_PER_MINUTE=0.0036)

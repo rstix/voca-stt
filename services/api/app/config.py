@@ -26,9 +26,10 @@ class Settings(BaseSettings):
         default="https://api.deepgram.com", validation_alias="DEEPGRAM_BASE_URL"
     )
     # Deepgram's price per minute of audio, per channel, for showing what a meeting cost. The
-    # default is Nova-3's pay-as-you-go price for recordings (speaker labels included).
+    # default is what Deepgram's console shows for Nova-3 recordings ("Pre-recorded"): $0.26 an
+    # hour. (Its pricing table's $0.0077 a minute is for live streaming, which Voca doesn't use.)
     deepgram_usd_per_minute: float = Field(
-        default=0.0043, ge=0, validation_alias="DEEPGRAM_USD_PER_MINUTE"
+        default=0.26 / 60, ge=0, validation_alias="DEEPGRAM_USD_PER_MINUTE"
     )
 
     # Who may use the server: comma-separated "name:sha256-of-token" pairs.

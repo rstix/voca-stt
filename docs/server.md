@@ -112,7 +112,7 @@ All settings come from environment variables, or from `.env` in `services/api`:
 | `DEEPGRAM_API_KEY` | (none) | Required for `deepgram` |
 | `DEEPGRAM_MODEL` | `nova-3` | Deepgram model |
 | `DEEPGRAM_BASE_URL` | `https://api.deepgram.com` | `https://api.eu.deepgram.com` uses Deepgram's EU servers: closer to Europe, and the audio stays in the EU |
-| `DEEPGRAM_USD_PER_MINUTE` | `0.0043` | Deepgram's price per minute of audio (per channel), used to show what a meeting cost. The default is Nova-3's pay-as-you-go price for recordings; set your plan's price if it differs |
+| `DEEPGRAM_USD_PER_MINUTE` | `0.004333` ($0.26 an hour) | Deepgram's price per minute of audio (per channel), used to show what a meeting cost. The default is Nova-3 for recordings ("Pre-recorded"), as Deepgram's console shows under "Rate applied"; its pricing table's $0.0077 a minute is for live streaming, which Voca doesn't use. Set your plan's price if it differs |
 | `VOCA_TOKENS` | (none) | `name:sha256` entries, comma-separated; create with `voca-api token <name>` |
 | `VOCA_DAILY_LIMIT_MINUTES` | `60` | Minutes of audio per person per day |
 | `VOCA_REQUESTS_PER_MINUTE` | `30` | Dictations per person per minute |
