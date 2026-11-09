@@ -37,6 +37,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .focused(false)
+        // Never change this later: on macOS the window becomes a panel when first shown
+        // (`macos/window.rs`), and Tauri can't change a panel's focusability.
         .focusable(false)
         .visible(false)
         .build()?;
