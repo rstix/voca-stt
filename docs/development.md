@@ -63,10 +63,13 @@ code. Up to 1 MB per file, and the last three files are kept.
 
 - **Desktop UI** (Ubuntu): `pnpm check` and `pnpm build`.
 - **Server** (Ubuntu): ruff and pytest.
-- **Desktop app** (macOS runner): `cargo fmt --check`, clippy, `cargo test`, then builds an
-  unsigned `Voca.app` and uploads it as the `Voca-macos-unsigned` artifact (zipped, kept 14
-  days). This is the only job that compiles and links the real macOS app. macOS runner minutes
-  count extra on private repos.
+- **Desktop app, Rust checks** (Ubuntu): `cargo fmt --check`, clippy, `cargo test`, then
+  clippy for the macOS target (`aarch64-apple-darwin`), which compiles all the macOS code
+  without linking it.
+- **Desktop app, macOS build** (macOS runner), only when started by hand: Actions → CI → Run
+  workflow. It builds an unsigned `Voca.app` and uploads it as the `Voca-macos-unsigned`
+  artifact (zipped, kept 14 days). On a private repo a macOS minute counts as ten of the free
+  monthly Actions minutes, and a build takes 10–15 minutes, so it doesn't run on every change.
 
 ## Working from Linux (cloud sessions)
 

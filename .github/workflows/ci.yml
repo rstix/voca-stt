@@ -56,10 +56,60 @@ jobs:
       - run: docker build -t voca-api .
       - run: scripts/container-smoke-test.sh voca-api
 
+  desktop-rust:
+    name: Desktop app (Rust checks, and a macOS type-check)
+    # On Linux: the same checks as on a Mac (format, lint, tests), plus clippy for the macOS
+    # target, which compiles all the macOS code without linking it. Linux minutes cost a tenth of
+    # macOS minutes on a private repo.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tauri system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev libxdo-dev libssl-dev \
+            pkg-config clang llvm
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/desktop/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      # The app includes the web build.
+      - run: pnpm build
+      - name: Rust format, lint and tests
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Type-check the macOS build
+        working-directory: apps/desktop/src-tauri
+        env:
+          CC_aarch64_apple_darwin: clang
+          AR_aarch64_apple_darwin: llvm-ar
+        run: cargo clippy --target aarch64-apple-darwin --all-targets -- -D warnings
+
   desktop-macos:
-    name: Desktop app (Rust checks + macOS build)
-    # macOS minutes are billed at a higher rate on private repos; this is the only job that
-    # compiles and links the real app, so it stays, but keep it lean.
+    name: Desktop app (macOS build)
+    # Only when started by hand (Actions → CI → Run workflow): a macOS minute counts as ten on a
+    # private repo, and a build takes 10–15 minutes. The checks above cover the code; this links
+    # the real app and uploads it for people without a build setup.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     defaults:
       run:
@@ -75,18 +125,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: pnpm install --frozen-lockfile
-      - name: Rust format, lint and tests
-        working-directory: apps/desktop/src-tauri
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
       - name: Build Voca.app (unsigned)
         run: pnpm tauri build --bundles app
       - name: Zip the app (keeps executable permissions)
