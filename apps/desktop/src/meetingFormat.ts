@@ -23,6 +23,11 @@ export function meetingLength(seconds: number): string {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
+/** What a transcript cost: "≈ $0.04", or "< $0.01" for a short one. */
+export function meetingCost(usd: number): string {
+  return usd < 0.005 ? "< $0.01" : `≈ $${usd.toFixed(2)}`;
+}
+
 /** "Tue 21 Oct, 14:05" in the user's locale. */
 export function meetingDate(ms: number): string {
   return new Date(ms).toLocaleString([], {

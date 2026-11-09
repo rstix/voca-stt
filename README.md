@@ -37,8 +37,8 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
   own audio (the others in a call, also on headphones) until you stop it; **Pause** in between
   (nothing is recorded, the microphone is off). Stopped meetings wait in Settings → Meetings:
   **Transcribe** has the server write down who said what ("You", and "Speaker 1", "Speaker 2"…
-  for the others), or **Delete** a meeting you don't need. Transcribing is what costs money,
-  recording doesn't. Read, rename speakers and copy the transcript there too. The recording is
+  for the others, plus what it cost), or **Delete** a meeting you don't need. Transcribing is
+  what costs money, recording doesn't. Read, rename speakers and copy the transcript there too. The recording is
   kept on this Mac only until it is transcribed or deleted. The first meeting asks for
   permission to record the Mac's audio (macOS 14.2 or later).
 - English, Czech and Spanish. Switch the language from the menu bar.

@@ -93,6 +93,8 @@ export interface Meeting {
   speakerNames: Record<string, string>;
   /** Something to know about the recording, e.g. that the Mac's audio was missing. */
   note: string | null;
+  /** What transcribing it cost in US dollars (the server's estimate), once transcribed. */
+  costUsd: number | null;
 }
 
 /** The meeting being recorded. */

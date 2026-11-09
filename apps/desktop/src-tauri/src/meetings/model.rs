@@ -137,6 +137,9 @@ pub struct Meeting {
     /// Something the person should know about the recording (say, the Mac's audio was missing).
     #[serde(default)]
     pub note: Option<String>,
+    /// What transcribing it cost in US dollars, as estimated by the server.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
 }
 
 /// What the server heard: who spoke when. Saved as `transcript.json`.
@@ -449,6 +452,7 @@ mod tests {
             status: Status::Done,
             speaker_names: BTreeMap::new(),
             note: None,
+            cost_usd: None,
         }
     }
 
@@ -764,5 +768,6 @@ mod tests {
         )
         .unwrap();
         assert!(older.speaker_names.is_empty());
+        assert_eq!(older.cost_usd, None);
     }
 }
