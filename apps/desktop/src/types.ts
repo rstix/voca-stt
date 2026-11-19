@@ -25,6 +25,14 @@ export interface Settings {
   languageShortcut: string;
   /** Mute the Mac's sound while a dictation is recorded. */
   muteWhileDictating: boolean;
+  /** The microphone's device id; empty for the Mac's default input. */
+  microphone: string;
+}
+
+/** A microphone that can be chosen in Settings. */
+export interface Microphone {
+  id: string;
+  name: string;
 }
 
 /** Who an access token belongs to, from the server's /v1/me. */

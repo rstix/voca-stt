@@ -22,6 +22,7 @@ import {
   LANGUAGES,
   type HistoryEntry,
   type Language,
+  type Microphone,
   type Settings as SettingsData,
   type Snapshot,
   type Status,
@@ -184,6 +185,42 @@ export function Settings() {
   );
 }
 
+/** The microphones connected now, read again whenever the list is opened. */
+function MicrophoneSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const [microphones, setMicrophones] = useState<Microphone[]>([]);
+  const refresh = () => {
+    api
+      .listMicrophones()
+      .then(setMicrophones)
+      .catch(() => undefined);
+  };
+  useEffect(refresh, []);
+  const missing = value !== "" && !microphones.some((mic) => mic.id === value);
+  return (
+    <select
+      value={value}
+      onFocus={refresh}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="">Mac default (System Settings → Sound)</option>
+      {microphones.map((mic) => (
+        <option key={mic.id} value={mic.id}>
+          {mic.name}
+        </option>
+      ))}
+      {missing && (
+        <option value={value}>Not connected (uses the default)</option>
+      )}
+    </select>
+  );
+}
+
 /** The settings themselves (the Settings tab). */
 function SettingsPage({
   snapshot,
@@ -280,6 +317,15 @@ function SettingsPage({
               Remove
             </button>
           )}
+        </Row>
+        <Row
+          label="Microphone"
+          description="With headphones, picking the Mac's microphone keeps your music sounding normal: Bluetooth headphones switch to a call mode while their microphone records."
+        >
+          <MicrophoneSelect
+            value={settings.microphone}
+            onChange={(microphone) => void save({ microphone })}
+          />
         </Row>
         <Row
           label="Mute other sounds"

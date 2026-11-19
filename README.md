@@ -42,6 +42,8 @@ your cursor is: Slack, VS Code, browsers, mail, editors.
   kept on this Mac only until it is transcribed or deleted. The first meeting asks for
   permission to record the Mac's audio (macOS 14.2 or later).
 - English, Czech and Spanish. Switch the language from the menu bar.
+- Pick the microphone in Settings (e.g. the Mac's own, so Bluetooth headphones keep playing
+  music in full quality while you dictate).
 
 ## Repository layout
 

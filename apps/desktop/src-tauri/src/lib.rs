@@ -70,6 +70,8 @@ pub fn run() {
             commands::set_access_token,
             commands::test_connection,
             commands::list_meetings,
+            commands::list_microphones,
+            commands::overlay_rendered,
             commands::start_meeting,
             commands::pause_meeting,
             commands::resume_meeting,

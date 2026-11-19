@@ -365,7 +365,8 @@ impl Worker {
             State::Recording { started_at, .. } => started_at,
             _ => Instant::now(),
         };
-        let recorder = Recorder::start(self.level.clone(), on_error, pressed_at);
+        let choice = app_state::microphone(&self.app);
+        let recorder = Recorder::start(choice, self.level.clone(), on_error, pressed_at);
         if let Some((_, previous)) = self.recorder.replace((session, recorder)) {
             discard(previous);
         }

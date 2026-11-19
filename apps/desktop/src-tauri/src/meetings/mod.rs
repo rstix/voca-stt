@@ -224,7 +224,8 @@ fn start_recording(app: &AppHandle, meetings: &Meetings) -> Result<MeetingId, St
     // The Mac's own audio (the others in a call) can only be recorded on macOS.
     let computer_audio = cfg!(target_os = "macos").then(|| meetings.store.system_path(id));
     let mic = meetings.store.mic_path(id);
-    let recorder = match Recorder::start(&mic, computer_audio, on_error, on_note) {
+    let choice = app_state::microphone(app);
+    let recorder = match Recorder::start(choice, &mic, computer_audio, on_error, on_note) {
         Ok(recorder) => recorder,
         Err(message) => {
             let _ = meetings.store.delete(id);

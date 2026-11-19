@@ -64,6 +64,9 @@ pub struct Settings {
     pub language_shortcut: String,
     /// Mute the Mac's sound while the dictation shortcut is held.
     pub mute_while_dictating: bool,
+    /// The microphone to record from (its device id, see `audio::microphones`). Empty: the Mac's
+    /// default input, as set in System Settings → Sound.
+    pub microphone: String,
 }
 
 /// The server started with `uv run voca-api` on this Mac.
@@ -82,6 +85,7 @@ impl Default for Settings {
             language_pair: [Language::En, Language::Cs],
             language_shortcut: String::new(),
             mute_while_dictating: true,
+            microphone: String::new(),
         }
     }
 }
@@ -135,6 +139,7 @@ pub struct SettingsPatch {
     pub language_pair: Option<[Language; 2]>,
     pub language_shortcut: Option<String>,
     pub mute_while_dictating: Option<bool>,
+    pub microphone: Option<String>,
 }
 
 impl SettingsPatch {
@@ -177,6 +182,9 @@ impl SettingsPatch {
             mute_while_dictating: self
                 .mute_while_dictating
                 .unwrap_or(settings.mute_while_dictating),
+            microphone: self
+                .microphone
+                .unwrap_or_else(|| settings.microphone.clone()),
         }
     }
 }
@@ -245,6 +253,7 @@ mod tests {
         assert!(settings.auto_paste);
         // Settings saved before muting existed get it on.
         assert!(settings.mute_while_dictating);
+        assert!(settings.microphone.is_empty());
         let off: SettingsPatch =
             serde_json::from_str(r#"{ "muteWhileDictating": false }"#).unwrap();
         assert!(!off.apply_to(&settings).mute_while_dictating);

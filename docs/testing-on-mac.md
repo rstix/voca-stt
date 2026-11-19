@@ -117,6 +117,9 @@ VS Code, Chrome (e.g. a Google Docs page or any text field), Safari, Mail, Termi
 | Same, while meeting notes are recording | Nothing is muted. |
 | Settings → turn "Mute other sounds" off, dictate with music playing | The music keeps playing. |
 | Quick tap of the shortcut with music playing | The music doesn't stop. |
+| Settings → Microphone → the MacBook's microphone, with AirPods playing music; dictate | The music keeps sounding normal while you dictate (no call-quality switch), and the text comes out. Back to "Mac default": AirPods' microphone is used again. |
+| Pick a microphone, unplug it, dictate | The default microphone is used; the setting shows "Not connected (uses the default)". |
+| Leave Voca running for a few hours (with sleep in between), then dictate a few times | The indicator appears every time. If it doesn't, look in the log for "The recording indicator didn't show the state; reloading it". |
 | Use AirPods or another Bluetooth mic | Note whether the first words are cut off (the Bluetooth mic takes time to start). |
 | Leave the Mac to sleep (an hour, or close the lid), wake it, dictate | Dictation works on the first press. If it doesn't: is the Voca icon still in the menu bar, does its menu open, and what does the pill show? Send the last lines of the log (Settings → "Open logs"). |
 | Quit from the menu bar | The app exits. |
