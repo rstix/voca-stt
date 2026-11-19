@@ -173,6 +173,16 @@ pub fn mute_while_dictating(app: &AppHandle) -> bool {
         .mute_while_dictating
 }
 
+/// The microphone chosen in Settings (a device id), or empty for the Mac's default input.
+pub fn microphone(app: &AppHandle) -> String {
+    app.state::<AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .microphone
+        .clone()
+}
+
 /// Where to send recordings: the configured server and the stored access token.
 pub fn server(app: &AppHandle) -> transcribe::Server {
     let state = app.state::<AppState>();

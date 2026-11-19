@@ -57,11 +57,13 @@ enum Command {
 }
 
 impl Recorder {
-    /// Opens the microphone and starts writing to `mic`. Waits until the microphone is open, so a
+    /// Opens the microphone (`microphone`: a device id, or empty for the default) and starts
+    /// writing to `mic`. Waits until the microphone is open, so a
     /// missing microphone (or permission) is reported here; later microphone problems go to
     /// `on_error`, and recording stops after a write error. With `computer_audio`, the Mac's audio
     /// is recorded to that file too, as soon as it starts; its problems go to `on_note`.
     pub fn start(
+        microphone: String,
         mic: &Path,
         computer_audio: Option<PathBuf>,
         on_error: ErrorHandler,
@@ -74,7 +76,15 @@ impl Recorder {
             .name("voca-meeting-audio".into())
             .spawn(move || {
                 let notes = Notes(on_note);
-                record(mic, computer_audio, received, opened, on_error, notes)
+                record(
+                    &microphone,
+                    mic,
+                    computer_audio,
+                    received,
+                    opened,
+                    on_error,
+                    notes,
+                )
             })
             .map_err(|err| format!("Couldn't start recording: {err}"))?;
         match open_result.recv_timeout(OPEN_TIMEOUT) {
@@ -165,6 +175,7 @@ fn open_file(path: &Path) -> Result<File, String> {
 }
 
 fn record(
+    choice: &str,
     mic: File,
     computer_audio: Option<PathBuf>,
     commands: mpsc::Receiver<Command>,
@@ -173,7 +184,7 @@ fn record(
     notes: Notes,
 ) -> Result<(), String> {
     let level = Arc::new(AtomicU32::new(0));
-    let microphone = match AudioInput::microphone(BUFFER_SECONDS, level, on_error.clone()) {
+    let microphone = match AudioInput::microphone(choice, BUFFER_SECONDS, level, on_error.clone()) {
         Ok(microphone) => microphone,
         Err(message) => {
             let _ = opened.send(Err(message.clone()));

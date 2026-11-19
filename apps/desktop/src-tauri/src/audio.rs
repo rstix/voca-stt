@@ -67,11 +67,16 @@ impl Recorder {
     /// opened, `on_error` is called from the audio thread. `level` receives the current input
     /// level (RMS as `f32` bits) for the recording indicator. `requested_at` (the shortcut press)
     /// is only used to log how long the microphone took to start.
-    pub fn start(level: Arc<AtomicU32>, on_error: ErrorHandler, requested_at: Instant) -> Recorder {
+    pub fn start(
+        microphone: String,
+        level: Arc<AtomicU32>,
+        on_error: ErrorHandler,
+        requested_at: Instant,
+    ) -> Recorder {
         let report = on_error.clone();
         Recorder::run(
             move |stopped| {
-                let result = capture(stopped, level, on_error.clone(), requested_at);
+                let result = capture(&microphone, stopped, level, on_error.clone(), requested_at);
                 if let Err(message) = &result {
                     on_error(message.clone());
                 }
@@ -121,13 +126,14 @@ impl Recorder {
 }
 
 fn capture(
+    choice: &str,
     stopped: mpsc::Receiver<()>,
     level: Arc<AtomicU32>,
     on_error: ErrorHandler,
     requested_at: Instant,
 ) -> Result<AudioClip, String> {
     // Recording stops at MAX_RECORDING anyway; this just bounds memory if it doesn't.
-    let microphone = AudioInput::microphone(MAX_RECORDING.as_secs() + 10, level, on_error)?;
+    let microphone = AudioInput::microphone(choice, MAX_RECORDING.as_secs() + 10, level, on_error)?;
 
     // Wait until `stop()` is called (or the Recorder is dropped).
     let _ = stopped.recv();
@@ -146,6 +152,30 @@ fn capture(
         samples: microphone.close(),
         sample_rate,
     })
+}
+
+/// A microphone that can be chosen in Settings.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Microphone {
+    /// What to save in the settings (stable across restarts: on macOS the device's UID).
+    pub id: String,
+    pub name: String,
+}
+
+/// The microphones connected now. Voca's own device for meeting notes isn't one.
+pub fn microphones() -> Vec<Microphone> {
+    let Ok(devices) = cpal::default_host().input_devices() else {
+        return Vec::new();
+    };
+    devices
+        .filter_map(|device| {
+            let id = device.id().ok()?.to_string();
+            let name = device.description().ok()?.name().to_string();
+            Some(Microphone { id, name })
+        })
+        .filter(|microphone| !microphone.name.starts_with("Voca "))
+        .collect()
 }
 
 /// What an [`AudioInput`] records.
@@ -201,15 +231,26 @@ pub struct AudioInput {
 }
 
 impl AudioInput {
-    /// Opens the default microphone and starts recording. Audio that isn't taken is kept up to
-    /// `max_seconds`; anything after that is dropped. Problems after a successful start go to
-    /// `on_error`. `level` receives the input level (RMS as `f32` bits).
+    /// Opens the microphone `choice` (a device id from [`microphones`]; empty for the Mac's
+    /// default input) and starts recording. A chosen microphone that isn't connected falls back
+    /// to the default. Audio that isn't taken is kept up to `max_seconds`; anything after that
+    /// is dropped. Problems after a successful start go to `on_error`. `level` receives the input
+    /// level (RMS as `f32` bits).
     pub fn microphone(
+        choice: &str,
         max_seconds: u64,
         level: Arc<AtomicU32>,
         on_error: ErrorHandler,
     ) -> Result<AudioInput, String> {
-        let device = cpal::default_host().default_input_device().ok_or(
+        let host = cpal::default_host();
+        let chosen = (!choice.is_empty())
+            .then(|| choice.parse::<cpal::DeviceId>().ok())
+            .flatten()
+            .and_then(|id| host.device_by_id(&id));
+        if !choice.is_empty() && chosen.is_none() {
+            log::info!("The chosen microphone isn't connected; recording from the default one");
+        }
+        let device = chosen.or_else(|| host.default_input_device()).ok_or(
             "No microphone found. Connect one or pick an input in System Settings → Sound.",
         )?;
         AudioInput::open(&device, Source::Microphone, max_seconds, level, on_error)

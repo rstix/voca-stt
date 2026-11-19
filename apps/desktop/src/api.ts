@@ -9,6 +9,7 @@ import type {
   HistoryEntry,
   MeetingDetail,
   MeetingList,
+  Microphone,
   Permissions,
   Settings,
   Snapshot,
@@ -38,6 +39,8 @@ export const api = {
   listMeetings: () => invoke<MeetingList>("list_meetings"),
   /** Resolves once the microphone is on. */
   startMeeting: () => invoke<void>("start_meeting"),
+  listMicrophones: () => invoke<Microphone[]>("list_microphones"),
+  overlayRendered: () => invoke<void>("overlay_rendered"),
   pauseMeeting: () => invoke<void>("pause_meeting"),
   resumeMeeting: () => invoke<void>("resume_meeting"),
   stopMeeting: () => invoke<void>("stop_meeting"),

@@ -1,9 +1,19 @@
 //! Voca's two windows: Settings (a normal window opened from the menu bar) and the recording
 //! indicator (a small pill near the bottom of the screen that never takes focus).
 
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     Window, WindowEvent,
+};
+
+use crate::{
+    app_state::{AppState, events},
+    state::StateView,
 };
 
 pub const SETTINGS: &str = "settings";
@@ -74,6 +84,17 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// How many times the indicator's page has said it is showing something (see
+/// [`overlay_rendered`]).
+static OVERLAY_RENDERS: AtomicU64 = AtomicU64::new(0);
+/// How long the indicator's page has to show the state after the window appears.
+const OVERLAY_ANSWER: Duration = Duration::from_millis(1500);
+
+/// Called by the indicator's page each time it shows a state other than idle.
+pub fn overlay_rendered() {
+    OVERLAY_RENDERS.fetch_add(1, Ordering::SeqCst);
+}
+
 /// Shows the indicator. The work is queued on the main thread and this returns immediately, so
 /// the controller never waits on window management.
 pub fn show_overlay(app: &AppHandle) {
@@ -87,6 +108,34 @@ pub fn show_overlay(app: &AppHandle) {
         crate::macos::window::show_without_focus(&window);
         #[cfg(not(target_os = "macos"))]
         let _ = window.show();
+    });
+    check_overlay(app);
+}
+
+/// Makes sure the indicator's page really shows the state. A page hidden for a long time can be
+/// suspended by the system (and miss the state it was sent) or lose its web process, which
+/// leaves an empty, invisible window: the state is sent again, and if the page doesn't answer
+/// it is reloaded (it then reads the state itself).
+fn check_overlay(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let before = OVERLAY_RENDERS.load(Ordering::SeqCst);
+        let status = app.state::<AppState>().status.lock().unwrap().clone();
+        let _ = app.emit_to(OVERLAY, events::STATE, &status);
+        std::thread::sleep(OVERLAY_ANSWER);
+        let still_showing = *app.state::<AppState>().status.lock().unwrap() != StateView::Idle;
+        if OVERLAY_RENDERS.load(Ordering::SeqCst) != before || !still_showing {
+            return;
+        }
+        log::warn!("The recording indicator didn't show the state; reloading it");
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window(OVERLAY)
+                && let Err(err) = window.reload()
+            {
+                log::warn!("Couldn't reload the recording indicator: {err}");
+            }
+        });
     });
 }
 

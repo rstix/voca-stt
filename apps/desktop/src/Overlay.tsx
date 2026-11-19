@@ -47,6 +47,9 @@ export function Overlay() {
     }));
     if (status.phase === "recording") setNow(timestamp);
     else setLevel(0);
+    // Tells Voca the page is alive: if it doesn't hear this after showing the window, it
+    // reloads the page (see windows.rs).
+    if (status.phase !== "idle") api.overlayRendered().catch(() => undefined);
   }, []);
 
   useVocaEvent("voca://state", showStatus);

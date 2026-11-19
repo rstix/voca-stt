@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     app_state::{self, AppState, events},
+    audio,
     history::Entry,
     invite,
     meetings::{self, Detail, MeetingId, MeetingList},
@@ -16,6 +17,7 @@ use crate::{
     shortcut,
     state::StateView,
     transcribe::{self, Account},
+    windows,
 };
 
 /// Everything the settings window shows, in one call.
@@ -125,6 +127,18 @@ pub async fn test_connection(app: AppHandle) -> Result<Account, String> {
 #[tauri::command]
 pub async fn list_meetings(app: AppHandle) -> Result<MeetingList, String> {
     blocking(move || Ok(meetings::list(&app))).await
+}
+
+/// The recording indicator's page shows a state (see `windows::overlay_rendered`).
+#[tauri::command]
+pub fn overlay_rendered() {
+    windows::overlay_rendered();
+}
+
+/// The microphones connected now, for choosing one in Settings.
+#[tauri::command]
+pub async fn list_microphones() -> Result<Vec<audio::Microphone>, String> {
+    blocking(|| Ok(audio::microphones())).await
 }
 
 /// Starts recording a meeting. Answers once the microphone is on.
