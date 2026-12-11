@@ -248,6 +248,7 @@ function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
   const [detail, setDetail] = useState<MeetingDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [savedTo, setSavedTo] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -296,11 +297,29 @@ function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
             >
               {copied ? "Copied" : "Copy transcript"}
             </button>
+            {detail.meeting.hasRecording && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedTo(null);
+                  api
+                    .saveMeetingRecording(id)
+                    .then((path) => {
+                      setSavedTo(path);
+                      setError(null);
+                    })
+                    .catch((reason: unknown) => setError(errorMessage(reason)));
+                }}
+              >
+                Save recording
+              </button>
+            )}
             <ConfirmButton onConfirm={() => void run(api.deleteMeeting(id))} />
           </div>
         )}
       </div>
       {error && <p className="banner banner-error">{error}</p>}
+      {savedTo && <p className="banner">Recording saved to {savedTo}</p>}
       {detail && (
         <>
           <h1 className="meeting-heading">
@@ -313,6 +332,7 @@ function MeetingView({ id, onClose }: { id: number; onClose: () => void }) {
               detail.meeting.costUsd === null
                 ? null
                 : `transcribing cost ${meetingCost(detail.meeting.costUsd)}`,
+              `ID ${detail.meeting.id}`,
             ]
               .filter(Boolean)
               .join(" · ")}

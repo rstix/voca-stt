@@ -51,6 +51,8 @@ export const api = {
   renameSpeaker: (id: number, speaker: string, name: string) =>
     invoke<MeetingDetail>("rename_speaker", { id, speaker, name }),
   copyMeeting: (id: number) => invoke<void>("copy_meeting", { id }),
+  saveMeetingRecording: (id: number) =>
+    invoke<string>("save_meeting_recording", { id }),
 };
 
 /** Event names and payloads emitted by the Rust side (app_state.rs). */

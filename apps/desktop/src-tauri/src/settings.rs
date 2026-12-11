@@ -67,6 +67,9 @@ pub struct Settings {
     /// The microphone to record from (its device id, see `audio::microphones`). Empty: the Mac's
     /// default input, as set in System Settings → Sound.
     pub microphone: String,
+    /// Keep a meeting's recording after it is transcribed (until the meeting is deleted), so it
+    /// can still be saved as a sound file. Off: the recording is deleted once transcribed.
+    pub keep_meeting_audio: bool,
 }
 
 /// The server started with `uv run voca-api` on this Mac.
@@ -86,6 +89,7 @@ impl Default for Settings {
             language_shortcut: String::new(),
             mute_while_dictating: true,
             microphone: String::new(),
+            keep_meeting_audio: false,
         }
     }
 }
@@ -140,6 +144,7 @@ pub struct SettingsPatch {
     pub language_shortcut: Option<String>,
     pub mute_while_dictating: Option<bool>,
     pub microphone: Option<String>,
+    pub keep_meeting_audio: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -185,6 +190,9 @@ impl SettingsPatch {
             microphone: self
                 .microphone
                 .unwrap_or_else(|| settings.microphone.clone()),
+            keep_meeting_audio: self
+                .keep_meeting_audio
+                .unwrap_or(settings.keep_meeting_audio),
         }
     }
 }
@@ -254,6 +262,7 @@ mod tests {
         // Settings saved before muting existed get it on.
         assert!(settings.mute_while_dictating);
         assert!(settings.microphone.is_empty());
+        assert!(!settings.keep_meeting_audio);
         let off: SettingsPatch =
             serde_json::from_str(r#"{ "muteWhileDictating": false }"#).unwrap();
         assert!(!off.apply_to(&settings).mute_while_dictating);

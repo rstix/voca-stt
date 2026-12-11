@@ -46,7 +46,7 @@ Milestone status lives in `README.md` (Roadmap). Architecture and decisions are 
 - Meeting notes are the exception: the owner agreed to the meeting's audio (the microphone and
   the Mac's own audio) being written to the app's data folder while recording (`meetings/`). It
   stays there until the person transcribes the meeting (it is deleted once the transcript is
-  saved) or deletes it. Nothing is recorded while a meeting is paused.
+  saved, unless they turned on "Keep meeting recordings") or deletes it. Nothing is recorded while a meeting is paused.
 - No API keys in the desktop app or in git. The Deepgram key lives only on the server, in
   environment variables documented in `services/api/.env.example`.
 - The server never logs or stores audio, transcripts, tokens or the Deepgram key (there's a test

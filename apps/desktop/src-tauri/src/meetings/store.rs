@@ -66,6 +66,7 @@ impl Store {
             speaker_names: Default::default(),
             note: None,
             cost_usd: None,
+            has_recording: false,
         };
         self.save(&meeting)?;
         Ok(meeting)
@@ -98,6 +99,11 @@ impl Store {
 
     pub fn load_transcript(&self, id: MeetingId) -> Option<Transcript> {
         storage::read_json(&self.folder(id).join("transcript.json"))
+    }
+
+    /// Whether the meeting's recording is still here.
+    pub fn has_audio(&self, id: MeetingId) -> bool {
+        self.mic_path(id).exists()
     }
 
     /// How long the kept recording is.
