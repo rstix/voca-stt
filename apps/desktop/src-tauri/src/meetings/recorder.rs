@@ -40,6 +40,10 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// When one file falls this far behind the other (16 kHz samples: half a second), it is filled
 /// with silence, so the two stay in step.
 const MAX_LAG: u64 = wav::UPLOAD_RATE as u64 / 2;
+/// If the Mac's audio delivers nothing at all for this long, it is restarted; then after twice
+/// as long each time it stays silent, up to [`MAC_STALL_MAX`].
+const MAC_STALL: Duration = Duration::from_secs(10);
+const MAC_STALL_MAX: Duration = Duration::from_secs(300);
 
 /// Called with a note for the meeting, when the Mac's audio couldn't be recorded (or stopped).
 pub type NoteHandler = Arc<dyn Fn(String) + Send + Sync>;
@@ -156,6 +160,16 @@ impl Notes {
         (self.0)(format!("Only your microphone was recorded. {problem}"));
     }
 
+    fn gap(&self, from: u64, to: u64) {
+        let rate = f64::from(wav::UPLOAD_RATE);
+        (self.0)(format!(
+            "Your Mac's audio (the others in the call) was missing from {} to {}: macOS stopped \
+             sending it, and Voca reconnected it. Only your microphone was recorded in between.",
+            timestamp(from as f64 / rate),
+            timestamp(to as f64 / rate)
+        ));
+    }
+
     fn stopped(&self, at: u64, problem: &str) {
         log::warn!("The Mac's audio stopped: {problem}");
         let at = timestamp(at as f64 / f64::from(wav::UPLOAD_RATE));
@@ -195,10 +209,13 @@ fn record(
     let mut session = Session {
         mic_writer: PcmWriter::new(mic, microphone.sample_rate),
         microphone,
+        mac_path: computer_audio.clone(),
         starting: computer_audio.map(|path| (start_mac_audio(), path)),
         mac: None,
         notes,
         paused: false,
+        stall: Stall::default(),
+        gap_from: None,
     };
 
     // Until stopped (or the Recorder is dropped), write what came in every quarter second.
@@ -234,6 +251,11 @@ struct Session {
     mac: Option<MacAudio>,
     notes: Notes,
     paused: bool,
+    /// Where the Mac's audio goes, to start it again after it stalls.
+    mac_path: Option<PathBuf>,
+    stall: Stall,
+    /// Where (microphone samples) the Mac's audio stopped delivering, until it comes back.
+    gap_from: Option<u64>,
 }
 
 impl Session {
@@ -251,19 +273,49 @@ impl Session {
         }
         self.mic_writer.write(&self.microphone.take())?;
         self.join_mac_audio();
-        if let Some(recording) = &mut self.mac
-            && let Err(problem) = recording.write(&self.microphone, &self.mic_writer)
-        {
-            self.notes.stopped(self.mic_writer.written, &problem);
-            if let Some(recording) = self.mac.take() {
-                recording.close();
+        let mut delivered = None;
+        if let Some(recording) = &mut self.mac {
+            match recording.write(&self.microphone, &self.mic_writer) {
+                Ok(got_audio) => delivered = Some(got_audio),
+                Err(problem) => {
+                    self.notes.stopped(self.mic_writer.written, &problem);
+                    if let Some(recording) = self.mac.take() {
+                        recording.close();
+                    }
+                }
             }
+        }
+        if let Some(got_audio) = delivered {
+            self.watch_mac_audio(got_audio);
         }
         // A microphone that delivered nothing for a while (it was switched, say) catches up.
         if let Some(recording) = &self.mac {
             self.mic_writer.catch_up_with(recording.writer.written)?;
         }
         Ok(())
+    }
+
+    /// macOS can silently stop sending the Mac's audio (seen after the sound output changed, say
+    /// AirPods connecting during a call): nothing arrives and nothing reports an error. Then it is
+    /// restarted, and once it is back, the meeting gets a note saying what is missing.
+    fn watch_mac_audio(&mut self, got_audio: bool) {
+        let at = self.mic_writer.written;
+        if got_audio && let Some(from) = self.gap_from.take() {
+            log::info!("The Mac's audio is back");
+            self.notes.gap(from, at);
+        }
+        if !self.stall.should_restart(Instant::now(), got_audio) {
+            return;
+        }
+        let Some(path) = self.mac_path.clone() else {
+            return;
+        };
+        log::warn!("The Mac's audio delivered nothing for a while; restarting it");
+        self.gap_from.get_or_insert(at);
+        if let Some(recording) = self.mac.take() {
+            recording.close();
+        }
+        self.starting = Some((start_mac_audio(), path));
     }
 
     /// The Mac's audio joins once it has started.
@@ -281,7 +333,17 @@ impl Session {
                     {
                         log::warn!("{err}");
                     }
-                    self.mac = Some(MacAudio::new(input, file, problem));
+                    let mut recording = MacAudio::new(input, file, problem);
+                    // Restarted after a stall: it continues the file, lined up by position.
+                    if self.gap_from.is_some() {
+                        recording.writer.written =
+                            std::fs::metadata(path).map_or(0, |metadata| metadata.len() / 2);
+                        if let Err(err) = recording.writer.pad_to(self.mic_writer.written) {
+                            log::warn!("{err}");
+                        }
+                        recording.aligned = true;
+                    }
+                    self.mac = Some(recording);
                 }
                 Err(err) => self.notes.not_started(&err),
             },
@@ -416,8 +478,9 @@ impl MacAudio {
         }
     }
 
-    /// Writes what came in, lined up with the microphone. An error means it stopped working.
-    fn write(&mut self, microphone: &AudioInput, mic_writer: &PcmWriter) -> Result<(), String> {
+    /// Writes what came in, lined up with the microphone. Returns whether anything arrived. An
+    /// error means it stopped working.
+    fn write(&mut self, microphone: &AudioInput, mic_writer: &PcmWriter) -> Result<bool, String> {
         if let Some(problem) = self
             .problem
             .lock()
@@ -431,7 +494,8 @@ impl MacAudio {
             let (Some(mic_first), Some(mac_first)) =
                 (microphone.first_audio(), self.input.first_audio())
             else {
-                return Ok(());
+                // Not delivered yet (or the microphone hasn't): it counts as arriving.
+                return Ok(self.input.first_audio().is_some() || microphone.first_audio().is_none());
             };
             let mut audio = self.input.take();
             match alignment(mic_first, mac_first, self.input.sample_rate) {
@@ -442,11 +506,14 @@ impl MacAudio {
             }
             self.aligned = true;
             self.writer.write(&audio)?;
-        } else {
-            self.writer.write(&self.input.take())?;
+            self.writer.catch_up_with(mic_writer.written)?;
+            return Ok(true);
         }
-        // No app playing anything may mean nothing delivered: fill the gap with silence.
-        self.writer.catch_up_with(mic_writer.written)
+        let audio = self.input.take();
+        self.writer.write(&audio)?;
+        // A gap is filled with silence, so the two files stay in step.
+        self.writer.catch_up_with(mic_writer.written)?;
+        Ok(!audio.is_empty())
     }
 
     /// Writes the rest (unless `keep_rest` is off: stopped during a pause) and closes the file.
@@ -462,6 +529,31 @@ impl MacAudio {
     fn close(self) {
         let _ = self.input.close();
         let _ = self.writer.finish();
+    }
+}
+
+/// When to restart the Mac's audio after it stops delivering: after [`MAC_STALL`] of nothing,
+/// then waiting twice as long after each restart that didn't help.
+#[derive(Debug, Default)]
+struct Stall {
+    since: Option<Instant>,
+    restarts: u32,
+}
+
+impl Stall {
+    fn should_restart(&mut self, now: Instant, got_audio: bool) -> bool {
+        if got_audio {
+            *self = Stall::default();
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        let wait = (MAC_STALL * 2_u32.saturating_pow(self.restarts)).min(MAC_STALL_MAX);
+        if now.duration_since(since) < wait {
+            return false;
+        }
+        self.restarts += 1;
+        self.since = Some(now);
+        true
     }
 }
 
@@ -588,6 +680,24 @@ mod tests {
         assert_eq!(bytes.len(), 16_000 * 2);
         let middle = i16::from_le_bytes([bytes[16_000], bytes[16_001]]);
         assert_eq!(middle, 16_384);
+    }
+
+    #[test]
+    fn stalled_mac_audio_is_restarted_less_and_less_often() {
+        let t0 = Instant::now();
+        let at = |seconds| t0 + Duration::from_secs(seconds);
+        let mut stall = Stall::default();
+        assert!(!stall.should_restart(at(0), false));
+        assert!(!stall.should_restart(at(9), false));
+        assert!(stall.should_restart(at(10), false));
+        // Still nothing: the next try waits 20 s, then 40 s.
+        assert!(!stall.should_restart(at(29), false));
+        assert!(stall.should_restart(at(30), false));
+        assert!(stall.should_restart(at(70), false));
+        // Audio again: back to the start.
+        assert!(!stall.should_restart(at(71), true));
+        assert!(!stall.should_restart(at(75), false));
+        assert!(stall.should_restart(at(85), false));
     }
 
     #[test]

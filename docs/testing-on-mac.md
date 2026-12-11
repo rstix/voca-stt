@@ -179,6 +179,7 @@ transcribed when you click **Transcribe** in Settings → Meetings; the steps be
 | Speak with AirPods as the microphone (they take a moment to start) while a video plays | The times of your lines and the others' lines match what happened (lines in the right order). |
 | A real call (Zoom, Meet, Teams) on headphones | The others are Speaker N, you are You. |
 | A USB headset or AirPods as both microphone and output | Same as above: the others come from the Mac's audio, not the headset's microphone. |
+| Switch the output (connect AirPods, plug in headphones) in the middle of a call, keep talking for a few minutes | The others are in the transcript before and after. If the log says "restarting it", the meeting has a note "missing from … to …" and the others are back after it. |
 | Switch the output (say, plug in headphones) in the middle of a meeting | The recording goes on and the others are still heard after the switch. |
 | System Settings → Privacy & Security → Screen & System Audio Recording → turn Voca off under "System Audio Recording Only", record a short meeting with a video playing | The meeting is transcribed from the microphone alone, with the note "Your Mac's audio was silent… If this was a call, allow Voca…". |
 | In-person meeting: nothing playing on the Mac | Everyone is "Speaker N" (from the microphone), with the note "Your Mac's audio was silent…". |
