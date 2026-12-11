@@ -140,6 +140,9 @@ pub struct Meeting {
     /// What transcribing it cost in US dollars, as estimated by the server.
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    /// Whether its recording is still on this Mac (worked out when listing; not saved).
+    #[serde(default, skip_deserializing)]
+    pub has_recording: bool,
 }
 
 /// What the server heard: who spoke when. Saved as `transcript.json`.
@@ -453,6 +456,7 @@ mod tests {
             speaker_names: BTreeMap::new(),
             note: None,
             cost_usd: None,
+            has_recording: false,
         }
     }
 

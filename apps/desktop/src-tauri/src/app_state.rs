@@ -173,6 +173,15 @@ pub fn mute_while_dictating(app: &AppHandle) -> bool {
         .mute_while_dictating
 }
 
+/// Whether meeting recordings are kept after they are transcribed.
+pub fn keep_meeting_audio(app: &AppHandle) -> bool {
+    app.state::<AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .keep_meeting_audio
+}
+
 /// The microphone chosen in Settings (a device id), or empty for the Mac's default input.
 pub fn microphone(app: &AppHandle) -> String {
     app.state::<AppState>()

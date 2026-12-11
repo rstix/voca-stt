@@ -446,8 +446,10 @@ fn send_for_transcription(app: &AppHandle, id: MeetingId) {
                     done.segments,
                     started.elapsed().as_secs()
                 );
-                // The transcript is saved, so the recording can go.
-                meetings.store.delete_audio(id);
+                // The transcript is saved, so the recording can go (unless it is to be kept).
+                if !app_state::keep_meeting_audio(&app) {
+                    meetings.store.delete_audio(id);
+                }
                 (Status::Done, done.note, done.cost_usd)
             }
             Err(message) => {
@@ -568,8 +570,12 @@ pub fn delete(app: &AppHandle, id: MeetingId) -> Result<(), String> {
 
 pub fn list(app: &AppHandle) -> MeetingList {
     let meetings = app.state::<Meetings>();
+    let mut list = meetings.store.list();
+    for meeting in &mut list {
+        meeting.has_recording = meetings.store.has_audio(meeting.id);
+    }
     MeetingList {
-        meetings: meetings.store.list(),
+        meetings: list,
         recording: meetings.recording(),
         error: meetings.live.lock().unwrap().error.clone(),
     }
@@ -611,6 +617,69 @@ pub fn copy(app: &AppHandle, id: MeetingId) -> Result<(), String> {
         .load_transcript(id)
         .ok_or("This meeting has no transcript yet.")?;
     insert::copy_text(&model::plain_text(&transcript, &meeting.speaker_names))
+}
+
+/// Saves a meeting's recording (the microphone and the Mac's audio, mixed) to the Downloads
+/// folder as a sound file, and shows it in Finder. Returns where it went.
+pub fn save_recording(app: &AppHandle, id: MeetingId) -> Result<String, String> {
+    let meetings = app.state::<Meetings>();
+    if !meetings.store.has_audio(id) {
+        return Err(
+            "This meeting's recording isn't kept anymore: it was deleted when the meeting was \
+             transcribed. Turn on \"Keep recordings\" to keep the next ones."
+                .into(),
+        );
+    }
+    if meetings
+        .recording()
+        .is_some_and(|recording| recording.id == id)
+    {
+        return Err("Stop the meeting first, then save its recording.".into());
+    }
+    let folder = app
+        .path()
+        .download_dir()
+        .map_err(|err| format!("Couldn't find the Downloads folder: {err}"))?;
+    let wav_path = folder.join(format!("Voca meeting {id}.wav"));
+    let system = meetings.store.system_path(id);
+    let mac = system.exists().then_some(system.as_path());
+    flac::write_wav(&meetings.store.mic_path(id), mac, &wav_path)?;
+    let saved = compress(&wav_path);
+    log::info!("Meeting {id}: recording saved");
+    reveal(&saved);
+    Ok(saved.display().to_string())
+}
+
+/// On macOS, turns the WAV into a much smaller M4A with the system's own converter; keeps the
+/// WAV if that fails.
+fn compress(wav_path: &std::path::Path) -> PathBuf {
+    if !cfg!(target_os = "macos") {
+        return wav_path.to_path_buf();
+    }
+    let m4a = wav_path.with_extension("m4a");
+    let converted = std::process::Command::new("/usr/bin/afconvert")
+        .args(["-f", "m4af", "-d", "aac"])
+        .arg(wav_path)
+        .arg(&m4a)
+        .status()
+        .is_ok_and(|status| status.success());
+    if converted {
+        let _ = std::fs::remove_file(wav_path);
+        m4a
+    } else {
+        log::warn!("Couldn't convert the recording to M4A; keeping the WAV");
+        wav_path.to_path_buf()
+    }
+}
+
+/// Shows the file in Finder (macOS only).
+fn reveal(path: &std::path::Path) {
+    if cfg!(target_os = "macos") {
+        let _ = std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .status();
+    }
 }
 
 /// Tells the Meetings page and the menu bar that something changed.

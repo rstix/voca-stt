@@ -328,6 +328,15 @@ function SettingsPage({
           />
         </Row>
         <Row
+          label="Keep meeting recordings"
+          description="Keep a meeting's recording after it is transcribed, so you can still save it as a sound file (about 115 MB an hour, deleted with the meeting). Off: deleted once transcribed."
+        >
+          <Toggle
+            checked={settings.keepMeetingAudio}
+            onChange={(keepMeetingAudio) => void save({ keepMeetingAudio })}
+          />
+        </Row>
+        <Row
           label="Mute other sounds"
           description="Mutes music and videos while you dictate, and turns the sound back on when you let go. Not during meeting notes."
         >

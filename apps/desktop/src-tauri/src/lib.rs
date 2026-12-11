@@ -81,6 +81,7 @@ pub fn run() {
             commands::delete_meeting,
             commands::rename_speaker,
             commands::copy_meeting,
+            commands::save_meeting_recording,
         ])
         .setup(|app| {
             setup(app)?;

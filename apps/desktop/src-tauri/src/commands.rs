@@ -196,6 +196,12 @@ pub async fn rename_speaker(
     blocking(move || meetings::rename_speaker(&app, id, &speaker, &name)).await
 }
 
+/// Saves a meeting's recording to Downloads as a sound file. Returns where it went.
+#[tauri::command]
+pub async fn save_meeting_recording(app: AppHandle, id: MeetingId) -> Result<String, String> {
+    blocking(move || meetings::save_recording(&app, id)).await
+}
+
 /// Copies a meeting's transcript, with names and times, to the clipboard.
 #[tauri::command]
 pub async fn copy_meeting(app: AppHandle, id: MeetingId) -> Result<(), String> {

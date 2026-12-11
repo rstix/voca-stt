@@ -27,6 +27,8 @@ export interface Settings {
   muteWhileDictating: boolean;
   /** The microphone's device id; empty for the Mac's default input. */
   microphone: string;
+  /** Keep meeting recordings after they are transcribed. */
+  keepMeetingAudio: boolean;
 }
 
 /** A microphone that can be chosen in Settings. */
@@ -103,6 +105,8 @@ export interface Meeting {
   note: string | null;
   /** What transcribing it cost in US dollars (the server's estimate), once transcribed. */
   costUsd: number | null;
+  /** Whether its recording is still on this Mac (so it can be saved as a sound file). */
+  hasRecording: boolean;
 }
 
 /** The meeting being recorded. */

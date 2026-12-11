@@ -128,6 +128,62 @@ fn encode_files(mic: &Path, mac: Option<&Path>, output: &Path) -> io::Result<Enc
     })
 }
 
+/// Writes the microphone's recording, with the Mac's audio mixed in if given, as a 16 kHz mono
+/// WAV file (for listening; the upload is FLAC). Read and written a block at a time.
+pub fn write_wav(mic: &Path, mac: Option<&Path>, output: &Path) -> Result<(), String> {
+    write_wav_files(mic, mac, output).map_err(|err| format!("Couldn't save the recording: {err}"))
+}
+
+fn write_wav_files(mic: &Path, mac: Option<&Path>, output: &Path) -> io::Result<()> {
+    let mut mic_reader = BufReader::new(File::open(mic)?);
+    let mut total = mic_reader.get_ref().metadata()?.len() as usize / 2;
+    let mut mac_reader = match mac {
+        Some(path) => {
+            let file = File::open(path)?;
+            total = total.max(file.metadata()?.len() as usize / 2);
+            Some(BufReader::new(file))
+        }
+        None => None,
+    };
+    let mut writer = BufWriter::new(File::create(output)?);
+    let data_bytes = (total * 2) as u32;
+    let rate = wav::UPLOAD_RATE;
+    writer.write_all(b"RIFF")?;
+    writer.write_all(&(36 + data_bytes).to_le_bytes())?;
+    writer.write_all(b"WAVEfmt ")?;
+    writer.write_all(&16_u32.to_le_bytes())?;
+    writer.write_all(&1_u16.to_le_bytes())?; // PCM
+    writer.write_all(&1_u16.to_le_bytes())?; // mono
+    writer.write_all(&rate.to_le_bytes())?;
+    writer.write_all(&(rate * 2).to_le_bytes())?;
+    writer.write_all(&2_u16.to_le_bytes())?;
+    writer.write_all(&16_u16.to_le_bytes())?;
+    writer.write_all(b"data")?;
+    writer.write_all(&data_bytes.to_le_bytes())?;
+
+    let mut mic_block = vec![0_u8; BLOCK_SIZE * 2];
+    let mut mac_block = vec![0_u8; BLOCK_SIZE * 2];
+    let mut done = 0;
+    while done < total {
+        let count = BLOCK_SIZE.min(total - done);
+        read_or_silence(&mut mic_reader, &mut mic_block[..count * 2])?;
+        if let Some(reader) = &mut mac_reader {
+            read_or_silence(reader, &mut mac_block[..count * 2])?;
+        }
+        let mics = mic_block[..count * 2].as_chunks::<2>().0;
+        let macs = mac_block[..count * 2].as_chunks::<2>().0;
+        for (a, b) in mics.iter().zip(macs) {
+            let mut sample = i16::from_le_bytes(*a);
+            if mac_reader.is_some() {
+                sample = sample.saturating_add(i16::from_le_bytes(*b));
+            }
+            writer.write_all(&sample.to_le_bytes())?;
+        }
+        done += count;
+    }
+    writer.flush()
+}
+
 /// Louder than this counts as sound: quiet speech is well above it.
 const SOUND_DBFS: f32 = -45.0;
 
@@ -330,6 +386,31 @@ mod tests {
         fs::write(&path, b"").unwrap();
         assert!(!has_sound(&path, 3.0).unwrap());
         assert!(has_sound(&dir.join("missing.pcm"), 3.0).is_err());
+    }
+
+    #[test]
+    fn saves_the_mix_as_a_wav_file() {
+        let dir = temp_dir("wav");
+        let (mic, system) = (dir.join("mic.pcm"), dir.join("system.pcm"));
+        write_pcm(&mic, [1000_i16, 2000, 30000].into_iter());
+        write_pcm(&system, [10_i16, 20, 30000, 7].into_iter());
+        let output = dir.join("meeting.wav");
+        write_wav(&mic, Some(&system), &output).unwrap();
+        let bytes = fs::read(&output).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..16], b"WAVEfmt ");
+        assert_eq!(
+            u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
+            16_000
+        );
+        let samples: Vec<i16> = bytes[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|s| i16::from_le_bytes(*s))
+            .collect();
+        // Mixed, clipped instead of wrapping, and as long as the longer file.
+        assert_eq!(samples, [1010, 2020, i16::MAX, 7]);
     }
 
     #[test]

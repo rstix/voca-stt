@@ -45,6 +45,7 @@ describe("statusLabel", () => {
     speakerNames: {},
     note: null,
     costUsd: null,
+    hasRecording: false,
   });
 
   it("says when a recording waits to be transcribed", () => {
